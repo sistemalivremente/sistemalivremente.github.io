@@ -153,7 +153,8 @@ function agendamentos_(ctx, serieOk) {
     var para = destinatarios_(pac);
     if (!para.length) { g.forEach(function (x) { marca_(x, { mailSent: 'sem-email' }); }); continue; }
     if (MailApp.getRemainingDailyQuota() < para.length) { ctx.erro = 'A cota diária de e-mails do Google acabou. Os envios continuam amanhã.'; return; }
-    enviar_(ctx, para, assuntoAgendamento_(g), emailAgendamento_(ctx, pac, g, false));
+    var anexos = semanal_(g) || g.length === 1 ? [ics_(ctx, g)] : g.map(function (x) { return ics_(ctx, [x]); });
+    enviar_(ctx, para, assuntoAgendamento_(g), emailAgendamento_(ctx, pac, g, false), false, anexos);
     var feito = new Date().toISOString(), tipo = g.length > 1 ? 'serie' : 'unica';
     g.forEach(function (x) { marca_(x, { mailSent: feito, mailKind: tipo }); });
   }
@@ -215,11 +216,13 @@ function emailAgendamento_(ctx, pac, g, exemplo) {
   if (g.length === 1) {
     h += '<p style="margin:0 0 18px">A sessão de <b>' + esc_(nome) + '</b> está agendada. Ficamos muito felizes em receber vocês no Espaço LivreMente!</p>';
     h += cartaoSessao_(ctx, g[0], true, exemplo);
-    h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes, a gente manda um lembrete. Se puder, já confirme pelo botão acima: isso ajuda muito a organizar a agenda.</p>';
+    h += '<p style="margin:16px 0 0">' + botaoAgenda_(ctx, g) + '</p>';
+    h += '<p style="margin:14px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes, a gente manda um lembrete. Se puder, já confirme pelo botão acima: isso ajuda muito a organizar a agenda.</p>';
   } else {
     h += '<p style="margin:0 0 18px">As sessões de <b>' + esc_(nome) + '</b> estão agendadas. Ficamos muito felizes em receber vocês no Espaço LivreMente!</p>';
     h += tabelaSerie_(g);
-    h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes de cada sessão, você recebe um lembrete com os botões para confirmar, reagendar ou cancelar.</p>';
+    h += '<p style="margin:16px 0 0">' + botaoAgenda_(ctx, g) + '</p>';
+    h += '<p style="margin:14px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes de cada sessão, você recebe um lembrete com os botões para confirmar, reagendar ou cancelar.</p>';
   }
   return moldura_(ctx, g.length > 1 ? 'Sessões agendadas' : 'Sessão agendada', h);
 }
@@ -292,6 +295,47 @@ function botoes_(x, exemplo) {
   return b('confirmar', '✓ Confirmar presença', COR.verde, '#ffffff', COR.verde) +
     b('reagendar', 'Preciso reagendar', '#ffffff', COR.navy, '#cdd7e2') +
     b('cancelar', 'Cancelar', '#ffffff', COR.vermelho, '#efc6c2');
+}
+
+function botaoAgenda_(ctx, g) {
+  return '<a href="' + esc_(gcalLink_(ctx, g)) + '" style="display:inline-block;background:#ffffff;color:' + COR.azul + ';border:1px solid ' + COR.azul + ';text-decoration:none;font-weight:700;font-size:14px;padding:11px 15px;border-radius:8px">+ Adicionar à minha agenda' + (semanal_(g) ? ' (repete toda semana)' : '') + '</a>' +
+    '<div style="font-size:12px;color:' + COR.cinza + ';margin-top:6px">O convite também vai anexado neste e-mail, para quem usa outra agenda.</div>';
+}
+/* A série é semanal quando todas as sessões têm o mesmo horário, uma semana depois da outra. */
+function semanal_(g) {
+  if (g.length < 2) return false;
+  var d0 = Date.parse(g[0].ev.start.dateTime), dur = Date.parse(g[0].ev.end.dateTime) - d0;
+  return g.every(function (x, i) { return Date.parse(x.ev.start.dateTime) === d0 + i * 7 * DIA && Date.parse(x.ev.end.dateTime) - Date.parse(x.ev.start.dateTime) === dur; });
+}
+function utc_(ms) { return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); }
+function gcalLink_(ctx, g) {
+  var x = g[0], ini = Date.parse(x.ev.start.dateTime), fim = Date.parse(x.ev.end.dateTime);
+  var q = [
+    'action=TEMPLATE',
+    'text=' + encodeURIComponent('Sessão de ' + (x.p.patientName || 'terapia') + ' · ' + ctx.clinica.nome),
+    'dates=' + utc_(ini) + '/' + utc_(fim),
+    'details=' + encodeURIComponent('Profissional: ' + profs_(x).join(' + ') + '\n' + (x.ev.location || '')),
+    'location=' + encodeURIComponent(ctx.clinica.endereco || ctx.clinica.nome),
+    'ctz=America/Sao_Paulo'
+  ];
+  if (semanal_(g)) q.push('recur=' + encodeURIComponent('RRULE:FREQ=WEEKLY;COUNT=' + g.length));
+  return 'https://calendar.google.com/calendar/render?' + q.join('&');
+}
+/* Arquivo .ics: abre em Apple, Outlook, Google e qualquer outra agenda. */
+function ics_(ctx, g) {
+  var x = g[0], ini = Date.parse(x.ev.start.dateTime), fim = Date.parse(x.ev.end.dateTime);
+  var t = function (v) { return String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); };
+  var L = [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Espaco LivreMente//Sistema//PT', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+    'BEGIN:VEVENT', 'UID:' + (x.p.seriesId || x.ev.id) + '@livremente', 'DTSTAMP:' + utc_(Date.now()),
+    'DTSTART:' + utc_(ini), 'DTEND:' + utc_(fim),
+    'SUMMARY:' + t('Sessão de ' + (x.p.patientName || 'terapia') + ' · ' + ctx.clinica.nome),
+    'DESCRIPTION:' + t('Profissional: ' + profs_(x).join(' + ') + '\n' + (x.ev.location || '')),
+    'LOCATION:' + t(ctx.clinica.endereco || ctx.clinica.nome)
+  ];
+  if (semanal_(g)) L.push('RRULE:FREQ=WEEKLY;COUNT=' + g.length);
+  L.push('BEGIN:VALARM', 'TRIGGER:-PT1H', 'ACTION:DISPLAY', 'DESCRIPTION:Sessão em 1 hora', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR');
+  return Utilities.newBlob(L.join('\r\n'), 'text/calendar; charset=UTF-8', 'sessao-livremente.ics');
 }
 
 function tabelaSerie_(g) {
@@ -442,11 +486,12 @@ function logo_() {
     return b64 ? Utilities.newBlob(Utilities.base64Decode(b64), 'image/png', 'logo.png') : null;
   } catch (e) { return null; }
 }
-function enviar_(ctx, para, assunto, html, interno) {
+function enviar_(ctx, para, assunto, html, interno, anexos) {
   var texto = html.replace(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g, '$2: $1 ').replace(/<br\s*\/?>/g, '\n').replace(/<\/(p|tr|div)>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n\s*\n+/g, '\n\n').trim();
   var o = { to: para.join(','), subject: assunto, htmlBody: html, body: texto, name: ctx.clinica.nome };
   if (!interno && valido_(ctx.clinica.email)) o.replyTo = ctx.clinica.email;
   if (ctx.logo) o.inlineImages = { logo: ctx.logo };
+  if (anexos && anexos.length) o.attachments = anexos;
   MailApp.sendEmail(o);
 }
 function salas_() {
