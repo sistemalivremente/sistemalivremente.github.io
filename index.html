@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#14305a">
 <meta name="robots" content="noindex">
 <title>Espaço LivreMente</title>
+<meta http-equiv="Cache-Control" content="no-cache">
 <link rel="icon" href="livremente-logo.png">
 <link rel="apple-touch-icon" href="livremente-logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -138,6 +139,9 @@ main{padding:26px clamp(16px,3vw,36px) 60px;min-width:0;max-width:1380px;width:1
 
 /* ---------- indicadores ---------- */
 a.btn{text-decoration:none}
+.ver{font-size:.7rem;color:rgba(255,255,255,.55);margin-top:10px;line-height:1.4}.ver-m{display:none;text-align:center;font-size:.72rem;color:var(--faint);margin:26px 0 8px}
+@media(max-width:900px){.ver-m{display:block}}
+.ver-login{font-size:.72rem;color:var(--faint);margin-top:14px}
 .kpi.k-amber .v{color:var(--amber)}.kpi.k-green .v{color:var(--green)}.kpi.k-red .v{color:var(--red)}
 .recado{margin-top:5px;font-size:.84rem;color:var(--ink);background:var(--amber-soft);border-radius:8px;padding:5px 9px;display:inline-block;max-width:420px}
 .via{font-size:.7rem;color:var(--muted);margin-left:4px;white-space:nowrap}
@@ -290,10 +294,11 @@ pre.cfg{background:var(--navy-2);color:#e7eef8;padding:14px;border-radius:12px;o
 <body>
 <div id="root"></div>
 <div id="toast" class="toast hidden"></div>
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="docs.js"></script>
-<script src="app.js"></script>
+<script>window.LM_VERSAO = { numero: '1.3', data: '29/11/2026' };</script>
+<script src="config.js?v=1.3"></script>
+<script src="core.js?v=1.3"></script>
+<script src="docs.js?v=1.3"></script>
+<script src="app.js?v=1.3"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>

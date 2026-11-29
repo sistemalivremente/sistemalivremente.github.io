@@ -12,6 +12,8 @@
   let token = null, tokenExp = 0, scopes = '', hint = '';
 
   /* ---------- utilidades ---------- */
+  const VER = window.LM_VERSAO || { numero: '?', data: '' };
+  const verTxt = () => `Versão ${VER.numero}${VER.data ? ' · atualizada em ' + VER.data : ''}`;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const WD = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
   const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -135,7 +137,7 @@
           <button class="btn primary" data-act="login-staff">${ic('agenda')}<span class="t">Equipe da clínica<small>Administração, gerência e recepção</small></span></button>
           <button class="btn" data-act="login-ther">${ic('evolucoes')}<span class="t">Sou terapeuta<small>Minha agenda e evoluções</small></span></button>
         </div>
-        <p class="fine" style="margin:18px 0 0">Use a conta Google que o administrador cadastrou.</p></div>
+        <p class="fine" style="margin:18px 0 0">Use a conta Google que o administrador cadastrou.</p><div class="ver-login">${verTxt()}</div></div>
     </div></div>`;
   }
 
@@ -164,7 +166,7 @@
         <div class="logo"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente</b><span>Terapias</span></div></div>
         <nav>${items.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="nav" data-v="${k}">${ic(k)}${l}${badge(k)}</button>`).join('')}</nav>
         <div class="me"><div><b>${esc(S.user.name)}</b><span>${esc(S.user.email)}</span></div>${roleChip() ? `<span class="chip">${esc(roleChip())}</span>` : ''}
-          <button class="btn small" data-act="logout">${ic('sair')}Sair</button></div>
+          <button class="btn small" data-act="logout">${ic('sair')}Sair</button><div class="ver">${verTxt()}</div></div>
       </aside>
       <div>
         <div class="topm"><img src="livremente-logo.png" alt=""><b>LivreMente</b><span class="sp"></span>${roleChip() ? `<span class="chip">${esc(roleChip())}</span>` : ''}<button class="btn small ghost" data-act="logout" aria-label="Sair">${ic('sair')}</button></div>
@@ -173,7 +175,7 @@
     </div>
     ${items.length ? `<nav class="bnav">${items.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="nav" data-v="${k}">${ic(k)}${l}${badge(k)}</button>`).join('')}</nav>` : ''}`;
   }
-  const main = html => { const m = document.getElementById('main'); if (m) m.innerHTML = html; };
+  const main = html => { const m = document.getElementById('main'); if (m) m.innerHTML = html + `<div class="ver-m">${verTxt()}</div>`; };
   const header = (title, sub, acts) => `<div class="ph"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><span class="sp"></span>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
 
   function route() {
