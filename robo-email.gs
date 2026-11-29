@@ -1,0 +1,538 @@
+/* ==========================================================================
+   Robô de e-mails · Espaço LivreMente Terapias
+   Roda na conta Google da clínica. Manda o aviso de agendamento, o lembrete
+   de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
+   Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
+   ========================================================================== */
+var VERSAO = '1.0';
+var FUSO = 'America/Sao_Paulo';
+var DIA = 86400000;
+var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
+var PADRAO_CLINICA = {
+  nome: 'Espaço LivreMente Terapias', endereco: '', telefone: '', email: '', instagram: ''
+};
+var ACOES = {
+  confirmar: { status: 'confirmada', rotulo: 'Confirmar presença', aba: 'Confirmar' },
+  reagendar: { status: 'reagendar', rotulo: 'Preciso reagendar', aba: 'Reagendar' },
+  cancelar: { status: 'cancelou', rotulo: 'Cancelar a sessão', aba: 'Cancelar' }
+};
+var COR = { navy: '#14284b', azul: '#2453a6', fundo: '#f3f6fa', linha: '#e1e7ee', texto: '#172233', cinza: '#5f6d80', verde: '#1f7a4d', vermelho: '#b3261e' };
+
+/* ---------------------------------------------------------------- instalação */
+
+/* Rode esta função uma vez pelo editor (menu de cima > instalar > Executar). */
+function instalar() {
+  dono_();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(CONFIG.URL || '')) {
+    throw new Error('Falta o endereço do app da Web no código. Volte ao sistema, cole o URL e copie o código de novo.');
+  }
+  if (!prop_('SEGREDO')) prop_('SEGREDO', Utilities.getUuid() + Utilities.getUuid());
+  if (!prop_('DESDE')) prop_('DESDE', new Date().toISOString());
+  Object.keys(CONFIG.ROOMS).forEach(function (k) { Calendar.Events.list(CONFIG.ROOMS[k], { maxResults: 1 }); });
+  SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes').getLastRow();
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'processar') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('processar').timeBased().everyMinutes(10).create();
+  prop_('INSTALADO', new Date().toISOString());
+  exemplo();
+  Logger.log('Pronto! O robô está ligado. Mandei 2 e-mails de exemplo para ' + Session.getEffectiveUser().getEmail() + '.');
+}
+
+/* Para de mandar e-mails (as respostas pelos links continuam funcionando). */
+function desligar() {
+  dono_();
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'processar') ScriptApp.deleteTrigger(t); });
+  prop_('INSTALADO', '');
+  Logger.log('Robô desligado.');
+}
+
+/* Manda para a conta da clínica um exemplo de cada e-mail. */
+function exemplo() {
+  dono_();
+  var ctx = contexto_();
+  var inicio = Date.now() + 2 * DIA;
+  inicio = inicio - (inicio % 3600000) + 3600000;
+  var falso = {
+    sala: { key: 'psicologia', cal: '' },
+    ev: { id: 'exemplo', start: { dateTime: iso_(inicio) }, end: { dateTime: iso_(inicio + 40 * 60000) }, location: 'Sala Psicologia' },
+    p: { patientName: 'Nome do Paciente', ther: JSON.stringify([{ n: 'Nome da Profissional' }]) }
+  };
+  var para = [Session.getEffectiveUser().getEmail()];
+  var pac = { responsavel: 'Responsável' };
+  enviar_(ctx, para, '[Exemplo] ' + assuntoAgendamento_([falso]), emailAgendamento_(ctx, pac, [falso], true));
+  enviar_(ctx, para, '[Exemplo] ' + assuntoLembrete_([falso]), emailLembrete_(ctx, pac, [falso], true));
+}
+
+/* ---------------------------------------------------------------- web */
+
+function doGet(e) {
+  var q = (e && e.parameter) || {};
+  if (q.a === 'ping') {
+    var c = CacheService.getScriptCache();
+    if (!c.get('ping')) { c.put('ping', '1', 15); try { processar(q.s || ''); } catch (err) { /* registrado em ERRO */ } }
+    return json_({ ok: true });
+  }
+  if (q.a === 'status') return json_(status_());
+  if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
+  if (q.t) return paginaSessao_(q.t, q.r);
+  return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
+}
+
+function status_() {
+  return {
+    ok: true, versao: VERSAO, ligado: !!prop_('INSTALADO') && ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'processar'; }),
+    ultimo: prop_('ULTIMO') || '', erro: prop_('ERRO') || '', cota: MailApp.getRemainingDailyQuota()
+  };
+}
+
+/* Chamado pela página da sessão (botões). */
+function responder(token, acao, recado) {
+  var alvo = abrir_(token);
+  if (!alvo.ok) return alvo;
+  var a = ACOES[acao];
+  if (!a) return { ok: false, titulo: 'Ação inválida', msg: 'Tente de novo pelo link do e-mail.' };
+  var p = priv_(alvo.ev);
+  recado = String(recado || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  var ctx = contexto_();
+  var x = { sala: alvo.sala, ev: alvo.ev, p: p };
+  var quando = quando_(x);
+  if (p.conf === a.status && !recado) {
+    return { ok: true, status: a.status, titulo: 'Já estava registrado', msg: textoFeito_(a.status, quando) };
+  }
+  Calendar.Events.patch({ extendedProperties: { private: { conf: a.status, confBy: 'e-mail do responsável', confAt: new Date().toISOString(), confObs: recado } } }, alvo.sala.cal, alvo.ev.id);
+  var pac = paciente_(ctx, p.patientId);
+  var para = destinatarios_(pac);
+  if (para.length && MailApp.getRemainingDailyQuota() > para.length + 1) {
+    enviar_(ctx, para, assuntoResposta_(a.status, x), emailResposta_(ctx, pac, x, a.status));
+  }
+  var aviso = valido_(ctx.clinica.email) ? ctx.clinica.email : Session.getEffectiveUser().getEmail();
+  if (a.status !== 'confirmada' && MailApp.getRemainingDailyQuota() > 1) {
+    enviar_(ctx, [aviso], (a.status === 'cancelou' ? 'Cancelamento: ' : 'Pedido de reagendamento: ') + (p.patientName || 'paciente') + ' · ' + quando.curto,
+      emailAvisoClinica_(ctx, pac, x, a.status, recado), true);
+  }
+  return { ok: true, status: a.status, titulo: tituloFeito_(a.status), msg: textoFeito_(a.status, quando) };
+}
+
+/* ---------------------------------------------------------------- rotina (a cada 10 min) */
+
+function processar(serieOk) {
+  if (!prop_('INSTALADO')) return;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+  try {
+    var ctx = contexto_();
+    agendamentos_(ctx, typeof serieOk === 'string' ? serieOk : '');
+    lembretes_(ctx);
+    prop_('ULTIMO', new Date().toISOString());
+    prop_('ERRO', ctx.erro || '');
+  } catch (err) {
+    prop_('ERRO', String((err && err.message) || err).slice(0, 300));
+    throw err;
+  } finally { lock.releaseLock(); }
+}
+
+function agendamentos_(ctx, serieOk) {
+  var desde = Date.parse(prop_('DESDE') || new Date().toISOString());
+  var agora = Date.now();
+  var grupos = {}, ordem = [];
+  salas_().forEach(function (s) {
+    listar_(s.cal, agora, agora + 120 * DIA).forEach(function (ev) {
+      var p = priv_(ev);
+      if (p.mailSent || p.conf === 'cancelou' || !ev.start || !ev.start.dateTime) return;
+      var criado = Date.parse(ev.created);
+      if (criado < desde) return;
+      var serie = p.seriesId || ev.id;
+      if (agora - criado < 120000 && serie !== serieOk) return;   // pode estar no meio da marcação
+      var k = serie + '|' + p.patientId;
+      if (!grupos[k]) { grupos[k] = []; ordem.push(k); }
+      grupos[k].push({ sala: s, ev: ev, p: p });
+    });
+  });
+  for (var i = 0; i < ordem.length; i++) {
+    var g = grupos[ordem[i]].sort(porInicio_);
+    var pac = paciente_(ctx, g[0].p.patientId);
+    var para = destinatarios_(pac);
+    if (!para.length) { g.forEach(function (x) { marca_(x, { mailSent: 'sem-email' }); }); continue; }
+    if (MailApp.getRemainingDailyQuota() < para.length) { ctx.erro = 'A cota diária de e-mails do Google acabou. Os envios continuam amanhã.'; return; }
+    enviar_(ctx, para, assuntoAgendamento_(g), emailAgendamento_(ctx, pac, g, false));
+    var feito = new Date().toISOString(), tipo = g.length > 1 ? 'serie' : 'unica';
+    g.forEach(function (x) { marca_(x, { mailSent: feito, mailKind: tipo }); });
+  }
+}
+
+function lembretes_(ctx) {
+  var hora = Number(Utilities.formatDate(new Date(), FUSO, 'H'));
+  if (hora < 8 || hora >= 20) return;                              // não manda de madrugada nem à noite
+  var amanha = Date.parse(dataLocal_(Date.now() + DIA) + 'T00:00:00-03:00');
+  var desde = Date.parse(prop_('DESDE') || new Date().toISOString());
+  var grupos = {}, ordem = [];
+  salas_().forEach(function (s) {
+    listar_(s.cal, amanha, amanha + DIA).forEach(function (ev) {
+      var p = priv_(ev);
+      if (p.remSent || p.conf === 'cancelou' || p.conf === 'nao_vem' || !ev.start || !ev.start.dateTime) return;
+      if (Date.parse(ev.start.dateTime) < amanha) return;
+      if (!p.mailSent && Date.parse(ev.created) >= desde) return;   // o aviso de agendamento sai primeiro
+      var k = p.patientId || ev.id;
+      if (!grupos[k]) { grupos[k] = []; ordem.push(k); }
+      grupos[k].push({ sala: s, ev: ev, p: p });
+    });
+  });
+  for (var i = 0; i < ordem.length; i++) {
+    var g = grupos[ordem[i]].sort(porInicio_);
+    // acabou de receber o aviso de agendamento com os botões: não precisa de outro e-mail
+    var juntos = g.every(function (x) { return x.p.mailKind === 'unica' && /^\d{4}-/.test(x.p.mailSent || '') && Date.now() - Date.parse(x.p.mailSent) < 12 * 3600000; });
+    if (juntos) { g.forEach(function (x) { marca_(x, { remSent: 'junto' }); }); continue; }
+    var pac = paciente_(ctx, g[0].p.patientId);
+    var para = destinatarios_(pac);
+    if (!para.length) { g.forEach(function (x) { marca_(x, { remSent: 'sem-email' }); }); continue; }
+    if (MailApp.getRemainingDailyQuota() < para.length) { ctx.erro = 'A cota diária de e-mails do Google acabou. Os envios continuam amanhã.'; return; }
+    enviar_(ctx, para, assuntoLembrete_(g), emailLembrete_(ctx, pac, g, false));
+    var feito = new Date().toISOString();
+    g.forEach(function (x) { marca_(x, { remSent: feito }); });
+  }
+}
+
+/* ---------------------------------------------------------------- e-mails */
+
+function assuntoAgendamento_(g) {
+  var q = quando_(g[0]);
+  if (g.length > 1) return 'Sessões agendadas de ' + (g[0].p.patientName || 'paciente') + ' · a partir de ' + q.curto;
+  return 'Sessão agendada: ' + q.diaCurto + ' às ' + q.hora + ' · Espaço LivreMente';
+}
+function assuntoLembrete_(g) {
+  var q = quando_(g[0]);
+  return 'Lembrete: sessão amanhã às ' + q.hora + ' · confirme sua presença';
+}
+function assuntoResposta_(status, x) {
+  var q = quando_(x);
+  if (status === 'confirmada') return 'Presença confirmada · ' + q.diaCurto + ' às ' + q.hora;
+  if (status === 'reagendar') return 'Recebemos seu pedido de reagendamento';
+  return 'Cancelamento registrado · ' + q.diaCurto + ' às ' + q.hora;
+}
+
+function emailAgendamento_(ctx, pac, g, exemplo) {
+  var nome = g[0].p.patientName || 'seu filho(a)';
+  var h = '<p style="margin:0 0 14px">' + ola_(pac) + '</p>';
+  if (g.length === 1) {
+    h += '<p style="margin:0 0 18px">A sessão de <b>' + esc_(nome) + '</b> está agendada. Ficamos muito felizes em receber vocês no Espaço LivreMente!</p>';
+    h += cartaoSessao_(ctx, g[0], true, exemplo);
+    h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes, a gente manda um lembrete. Se puder, já confirme pelo botão acima: isso ajuda muito a organizar a agenda.</p>';
+  } else {
+    h += '<p style="margin:0 0 18px">As sessões de <b>' + esc_(nome) + '</b> estão agendadas. Ficamos muito felizes em receber vocês no Espaço LivreMente!</p>';
+    h += tabelaSerie_(g);
+    h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Um dia antes de cada sessão, você recebe um lembrete com os botões para confirmar, reagendar ou cancelar.</p>';
+  }
+  return moldura_(ctx, g.length > 1 ? 'Sessões agendadas' : 'Sessão agendada', h);
+}
+
+function emailLembrete_(ctx, pac, g, exemplo) {
+  var nome = g[0].p.patientName || 'seu filho(a)';
+  var h = '<p style="margin:0 0 14px">' + ola_(pac) + '</p>';
+  h += '<p style="margin:0 0 18px">Passando pra lembrar ' + (g.length > 1 ? 'das sessões' : 'da sessão') + ' de <b>' + esc_(nome) + '</b> amanhã. Confirmar a presença ajuda a gente a organizar a agenda.</p>';
+  g.forEach(function (x, i) { h += (i ? '<div style="height:12px"></div>' : '') + cartaoSessao_(ctx, x, true, exemplo); });
+  h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Avisos com pelo menos 24 horas de antecedência ajudam a gente a oferecer o horário para outra família.</p>';
+  return moldura_(ctx, 'Lembrete da sessão', h);
+}
+
+function emailResposta_(ctx, pac, x, status) {
+  var h = '<p style="margin:0 0 14px">' + ola_(pac) + '</p>';
+  h += '<p style="margin:0 0 18px">' + textoFeito_(status, quando_(x)) + '</p>';
+  h += cartaoSessao_(ctx, x, false, false, status);
+  if (status !== 'confirmada') h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Se preferir, é só responder este e-mail ou chamar a gente no WhatsApp.</p>';
+  return moldura_(ctx, tituloFeito_(status), h);
+}
+
+function emailAvisoClinica_(ctx, pac, x, status, recado) {
+  var q = quando_(x);
+  var h = '<p style="margin:0 0 14px"><b>' + esc_(x.p.patientName || 'Paciente') + '</b> ' + (status === 'cancelou' ? 'cancelou' : 'pediu para reagendar') + ' a sessão de ' + esc_(q.longo) + ' pelo e-mail.</p>';
+  if (recado) h += '<p style="margin:0 0 14px;padding:12px 14px;background:' + COR.fundo + ';border-radius:8px"><b>Recado:</b> ' + esc_(recado) + '</p>';
+  h += cartaoSessao_(ctx, x, false, false, status);
+  var cont = [];
+  if (pac && pac.responsavel) cont.push('Responsável: ' + esc_(pac.responsavel));
+  if (pac && pac.telefone) cont.push('Telefone: ' + esc_(pac.telefone));
+  if (cont.length) h += '<p style="margin:16px 0 0">' + cont.join('<br>') + '</p>';
+  h += '<p style="margin:16px 0 0;color:' + COR.cinza + ';font-size:13px">A sessão continua na agenda. Abra o sistema em <b>Confirmações</b> para ' + (status === 'cancelou' ? 'liberar o horário' : 'remarcar') + '.</p>';
+  return moldura_(ctx, status === 'cancelou' ? 'Cancelamento pelo e-mail' : 'Pedido de reagendamento', h, true);
+}
+
+function cartaoSessao_(ctx, x, comBotoes, exemplo, statusFinal) {
+  var q = quando_(x);
+  var conf = statusFinal || x.p.conf || '';
+  var linha = function (r, v) {
+    return '<tr><td style="padding:7px 0;color:' + COR.cinza + ';font-size:13px;width:92px;vertical-align:top">' + r + '</td><td style="padding:7px 0;font-size:15px;color:' + COR.texto + '">' + v + '</td></tr>';
+  };
+  var h = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ' + COR.linha + ';border-radius:12px;border-collapse:separate">';
+  h += '<tr><td style="padding:18px 20px 6px">';
+  h += '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:' + COR.azul + ';font-weight:700">' + esc_(q.semana) + '</div>';
+  h += '<div style="font-size:24px;font-weight:700;color:' + COR.navy + ';margin:2px 0 6px">' + esc_(q.data) + ' · ' + esc_(q.hora) + '</div>';
+  h += '<table role="presentation" width="100%" cellpadding="0" cellspacing="0">';
+  h += linha('Paciente', esc_(x.p.patientName || ''));
+  h += linha('Duração', q.duracao + ' minutos (até ' + q.fim + ')');
+  h += linha(profs_(x).length > 1 ? 'Profissionais' : 'Profissional', profs_(x).map(esc_).join('<br>'));
+  h += linha('Sala', esc_(x.ev.location || ''));
+  if (ctx.clinica.endereco) h += linha('Endereço', esc_(ctx.clinica.endereco));
+  h += '</table></td></tr>';
+  if (conf === 'confirmada' && !statusFinal && comBotoes) {
+    h += '<tr><td style="padding:6px 20px 18px"><div style="background:#e7f4ec;color:' + COR.verde + ';border-radius:8px;padding:10px 14px;font-weight:700;font-size:14px">✓ Presença já confirmada</div>';
+    h += '<div style="font-size:13px;margin-top:10px;color:' + COR.cinza + '">Precisa mudar? <a href="' + link_(x, 'reagendar', exemplo) + '" style="color:' + COR.azul + '">Reagendar</a> · <a href="' + link_(x, 'cancelar', exemplo) + '" style="color:' + COR.azul + '">Cancelar</a></div></td></tr>';
+  } else if (statusFinal) {
+    var cores = { confirmada: ['#e7f4ec', COR.verde, '✓ Presença confirmada'], reagendar: ['#fff4e0', '#8a5a00', 'Pedido de reagendamento recebido'], cancelou: ['#fdecea', COR.vermelho, 'Cancelamento registrado'] }[statusFinal];
+    h += '<tr><td style="padding:6px 20px 18px"><div style="background:' + cores[0] + ';color:' + cores[1] + ';border-radius:8px;padding:10px 14px;font-weight:700;font-size:14px">' + cores[2] + '</div></td></tr>';
+  } else if (comBotoes) {
+    h += '<tr><td style="padding:10px 20px 20px">' + botoes_(x, exemplo) + '</td></tr>';
+  } else {
+    h += '<tr><td style="height:12px"></td></tr>';
+  }
+  return h + '</table>';
+}
+
+function botoes_(x, exemplo) {
+  var b = function (acao, txt, bg, fg, borda) {
+    return '<a href="' + link_(x, acao, exemplo) + '" style="display:inline-block;background:' + bg + ';color:' + fg + ';border:1px solid ' + borda + ';text-decoration:none;font-weight:700;font-size:14px;padding:11px 15px;border-radius:8px;margin:0 6px 8px 0">' + txt + '</a>';
+  };
+  return b('confirmar', '✓ Confirmar presença', COR.verde, '#ffffff', COR.verde) +
+    b('reagendar', 'Preciso reagendar', '#ffffff', COR.navy, '#cdd7e2') +
+    b('cancelar', 'Cancelar', '#ffffff', COR.vermelho, '#efc6c2');
+}
+
+function tabelaSerie_(g) {
+  var h = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid ' + COR.linha + ';border-radius:12px;border-collapse:separate">';
+  h += '<tr><td colspan="3" style="padding:16px 20px 8px"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:' + COR.azul + ';font-weight:700">' + g.length + ' sessões</div>';
+  h += '<div style="font-size:15px;color:' + COR.texto + ';margin-top:4px">' + profs_(g[0]).map(esc_).join(' + ') + ' · ' + esc_(g[0].ev.location || '') + '</div></td></tr>';
+  g.forEach(function (x) {
+    var q = quando_(x);
+    h += '<tr><td style="padding:9px 20px;border-top:1px solid ' + COR.linha + ';font-weight:700;color:' + COR.navy + ';width:90px">' + esc_(q.data) + '</td>' +
+      '<td style="padding:9px 0;border-top:1px solid ' + COR.linha + ';color:' + COR.cinza + '">' + esc_(q.semana) + '</td>' +
+      '<td style="padding:9px 20px;border-top:1px solid ' + COR.linha + ';text-align:right;font-weight:700;color:' + COR.texto + '">' + esc_(q.hora) + '</td></tr>';
+  });
+  return h + '<tr><td colspan="3" style="height:8px"></td></tr></table>';
+}
+
+function moldura_(ctx, titulo, corpo, interno) {
+  var c = ctx.clinica;
+  var contato = [];
+  if (c.telefone) contato.push(esc_(c.telefone));
+  if (c.instagram) contato.push(esc_(c.instagram));
+  if (c.email) contato.push(esc_(c.email));
+  if (ctx.logo === undefined) ctx.logo = logo_();
+  var logo = ctx.logo ? '<img src="cid:logo" width="56" height="56" alt="" style="display:block;border-radius:50%;background:#fff">' : '';
+  return '<!doctype html><html><body style="margin:0;padding:0;background:' + COR.fundo + '">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' + COR.fundo + ';font-family:Helvetica,Arial,sans-serif;color:' + COR.texto + '">' +
+    '<tr><td align="center" style="padding:28px 12px">' +
+    '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid ' + COR.linha + '">' +
+    '<tr><td style="background:' + COR.navy + ';padding:20px 24px"><table role="presentation" cellpadding="0" cellspacing="0"><tr>' +
+    (logo ? '<td style="padding-right:14px">' + logo + '</td>' : '') +
+    '<td><div style="color:#ffffff;font-size:18px;font-weight:700;font-family:Georgia,serif">' + esc_(c.nome) + '</div>' +
+    '<div style="color:#b9c6dc;font-size:13px;margin-top:2px">' + esc_(titulo) + '</div></td></tr></table></td></tr>' +
+    '<tr><td style="padding:26px 24px 28px;font-size:15px;line-height:1.55">' + corpo + '</td></tr>' +
+    '<tr><td style="padding:18px 24px;background:#fafbfd;border-top:1px solid ' + COR.linha + ';font-size:12px;line-height:1.6;color:' + COR.cinza + '">' +
+    (c.endereco ? esc_(c.endereco) + '<br>' : '') + contato.join(' · ') +
+    (interno ? '' : '<br><span style="color:#8a96a6">Mensagem automática do sistema da clínica. Para falar com a gente, responda este e-mail.</span>') +
+    '</td></tr></table></td></tr></table></body></html>';
+}
+
+/* ---------------------------------------------------------------- página da sessão */
+
+function paginaSessao_(token, acao) {
+  var alvo = abrir_(token);
+  if (!alvo.ok) return pagina_(alvo.titulo, cartaoMensagem_(alvo.titulo, alvo.msg));
+  var ctx = contexto_();
+  var x = { sala: alvo.sala, ev: alvo.ev, p: priv_(alvo.ev) };
+  var q = quando_(x);
+  acao = ACOES[acao] ? acao : 'confirmar';
+  var st = x.p.conf || '';
+  var stTxt = { confirmada: 'Presença confirmada', reagendar: 'Pedido de reagendamento enviado', cancelou: 'Cancelamento registrado', nao_vem: 'A clínica registrou que não vai comparecer' }[st];
+  var h = '<div class="card">';
+  h += '<div class="k">' + esc_(q.semana) + '</div><div class="big">' + esc_(q.data) + ' · ' + esc_(q.hora) + '</div>';
+  h += '<dl><dt>Paciente</dt><dd>' + esc_(x.p.patientName || '') + '</dd><dt>Duração</dt><dd>' + q.duracao + ' minutos</dd>' +
+    '<dt>' + (profs_(x).length > 1 ? 'Profissionais' : 'Profissional') + '</dt><dd>' + profs_(x).map(esc_).join('<br>') + '</dd>' +
+    '<dt>Sala</dt><dd>' + esc_(x.ev.location || '') + '</dd>' + (ctx.clinica.endereco ? '<dt>Endereço</dt><dd>' + esc_(ctx.clinica.endereco) + '</dd>' : '') + '</dl>';
+  if (stTxt) h += '<div class="st st-' + st + '">' + esc_(stTxt) + '</div>';
+  h += '</div>';
+  h += '<div class="card" id="acao">';
+  h += '<div class="tabs">' + Object.keys(ACOES).map(function (k) { return '<button type="button" class="tab' + (k === acao ? ' on' : '') + '" data-a="' + k + '">' + ACOES[k].aba + '</button>'; }).join('') + '</div>';
+  h += '<p class="txt" id="txt"></p>';
+  h += '<div id="rec"><label for="obs">Quer deixar um recado? (opcional)</label><textarea id="obs" maxlength="500" placeholder="Ex.: na quinta à tarde fica melhor pra gente."></textarea></div>';
+  h += '<button type="button" class="go" id="go"></button><div id="res"></div></div>';
+  var js = '<script>' +
+    'var T=' + JSON.stringify(token) + ',A=' + JSON.stringify(acao) + ';' +
+    'var INFO={confirmar:["Toque no botão para confirmar a presença.","Confirmar presença","g"],' +
+    'reagendar:["A recepção vai entrar em contato para combinar um novo horário. Se quiser, diga os dias e horários que ficam melhores.","Pedir reagendamento","n"],' +
+    'cancelar:["Vamos registrar o cancelamento desta sessão. As outras sessões continuam marcadas.","Cancelar esta sessão","r"]};' +
+    'function show(a){A=a;document.querySelectorAll(".tab").forEach(function(b){b.classList.toggle("on",b.dataset.a===a)});' +
+    'document.getElementById("txt").textContent=INFO[a][0];var g=document.getElementById("go");g.textContent=INFO[a][1];g.className="go "+INFO[a][2];' +
+    'document.getElementById("rec").style.display=a==="confirmar"?"none":"block";}' +
+    'document.querySelectorAll(".tab").forEach(function(b){b.onclick=function(){show(b.dataset.a)}});' +
+    'document.getElementById("go").onclick=function(){var g=this;g.disabled=true;g.textContent="Enviando...";' +
+    'google.script.run.withSuccessHandler(function(r){var c=document.getElementById("acao");' +
+    'c.innerHTML="<div class=\\"done "+(r.ok?"ok":"bad")+"\\"><b>"+esc(r.titulo)+"</b><p>"+esc(r.msg)+"</p></div>";})' +
+    '.withFailureHandler(function(){g.disabled=false;show(A);document.getElementById("res").innerHTML="<p class=\\"err\\">Não deu certo agora. Tente de novo em instantes.</p>";})' +
+    '.responder(T,A,document.getElementById("obs").value)};' +
+    'function esc(s){return String(s||"").replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;"}[c]})}' +
+    'show(A);</script>';
+  return pagina_('Sua sessão · ' + ctx.clinica.nome, h + js, ctx);
+}
+
+function cartaoMensagem_(titulo, msg) {
+  return '<div class="card"><div class="done"><b>' + esc_(titulo) + '</b><p>' + esc_(msg) + '</p></div></div>';
+}
+
+function pagina_(titulo, corpo, ctx) {
+  var c = (ctx && ctx.clinica) || PADRAO_CLINICA;
+  var css = '*{box-sizing:border-box}body{margin:0;background:#f3f6fa;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#172233}' +
+    '.top{background:#14284b;color:#fff;padding:18px 20px}.top .in{max-width:560px;margin:0 auto;display:flex;align-items:center;gap:12px}' +
+    '.top img{width:46px;height:46px;border-radius:50%;background:#fff}.top b{font:700 18px Georgia,serif;display:block}.top span{color:#b9c6dc;font-size:13px}' +
+    'main{max-width:560px;margin:0 auto;padding:18px 14px 40px}.card{background:#fff;border:1px solid #e1e7ee;border-radius:14px;padding:20px;margin-bottom:14px}' +
+    '.k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#2453a6;font-weight:700}.big{font-size:24px;font-weight:700;color:#14284b;margin:2px 0 8px}' +
+    'dl{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;margin:8px 0 0}dt{color:#5f6d80;font-size:13px;padding-top:2px}dd{margin:0}' +
+    '.st{margin-top:14px;padding:10px 14px;border-radius:8px;font-weight:700;font-size:14px;background:#e8eef8;color:#2453a6}.st-confirmada{background:#e7f4ec;color:#1f7a4d}.st-cancelou,.st-nao_vem{background:#fdecea;color:#b3261e}.st-reagendar{background:#fff4e0;color:#8a5a00}' +
+    '.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.tab{flex:1;min-width:0;border:1px solid #cdd7e2;background:#fff;border-radius:8px;padding:10px;font-weight:600;font-size:14px;font-family:inherit;color:#14284b;cursor:pointer}' +
+    '.tab.on{background:#14284b;border-color:#14284b;color:#fff}.txt{color:#5f6d80;margin:12px 0}label{display:block;font-size:13px;color:#5f6d80;margin-bottom:4px}' +
+    'textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;padding:10px;font:inherit;margin-bottom:12px}' +
+    '.go{width:100%;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:16px;font-family:inherit;color:#fff;cursor:pointer}.go.g{background:#1f7a4d}.go.n{background:#14284b}.go.r{background:#b3261e}.go:disabled{opacity:.6}' +
+    '.done b{display:block;font-size:20px;color:#14284b;margin-bottom:6px}.done.ok b{color:#1f7a4d}.done p{margin:0;color:#5f6d80}.err{color:#b3261e}' +
+    '.foot{text-align:center;color:#8a96a6;font-size:12px;margin-top:18px}';
+  var logo = CONFIG.SITE ? '<img src="' + esc_(CONFIG.SITE + '/livremente-logo.png') + '" alt="">' : '';
+  var html = '<!doctype html><html><head><meta charset="utf-8"><style>' + css + '</style></head><body>' +
+    '<div class="top"><div class="in">' + logo + '<div><b>' + esc_(c.nome) + '</b><span>Confirmação de sessão</span></div></div></div>' +
+    '<main>' + corpo + '<div class="foot">' + esc_([c.telefone, c.instagram].filter(String).join(' · ')) + '</div></main></body></html>';
+  return HtmlService.createHtmlOutput(html).setTitle(titulo).addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/* ---------------------------------------------------------------- textos */
+
+function tituloFeito_(status) {
+  return { confirmada: 'Presença confirmada!', reagendar: 'Pedido de reagendamento recebido', cancelou: 'Cancelamento registrado' }[status];
+}
+function textoFeito_(status, q) {
+  if (status === 'confirmada') return 'Obrigado! A presença na sessão de ' + q.longo + ' está confirmada. Até lá!';
+  if (status === 'reagendar') return 'Recebemos o seu pedido para reagendar a sessão de ' + q.longo + '. A recepção vai entrar em contato para combinar um novo horário.';
+  return 'Registramos o cancelamento da sessão de ' + q.longo + '. A recepção vai liberar o horário e, se precisar, entra em contato.';
+}
+function ola_(pac) {
+  var n = String((pac && pac.responsavel) || '').trim().split(/\s+/)[0];
+  return n ? 'Olá, ' + esc_(n) + '!' : 'Olá!';
+}
+
+/* ---------------------------------------------------------------- apoio */
+
+function contexto_() {
+  return { clinica: clinica_(), pacs: null, logo: undefined, erro: '' };
+}
+function clinica_() {
+  var c = {};
+  Object.keys(PADRAO_CLINICA).forEach(function (k) { c[k] = PADRAO_CLINICA[k]; });
+  try {
+    var r = Calendar.Events.list(CONFIG.DIRECTORY, { q: 'lm-clinic', maxResults: 10 });
+    var f = (r.items || []).filter(function (e) { return e.summary === 'lm-clinic'; })[0];
+    if (f) { var d = JSON.parse(f.description || '{}'); Object.keys(d).forEach(function (k) { if (d[k]) c[k] = d[k]; }); }
+  } catch (e) { /* usa o padrão */ }
+  return c;
+}
+function logo_() {
+  var cache = CacheService.getScriptCache();
+  try {
+    var b64 = cache.get('logo');
+    if (!b64 && CONFIG.SITE) {
+      var r = UrlFetchApp.fetch(CONFIG.SITE + '/logo-email.png', { muteHttpExceptions: true });
+      if (r.getResponseCode() !== 200) return null;
+      b64 = Utilities.base64Encode(r.getBlob().getBytes());
+      if (b64.length < 90000) cache.put('logo', b64, 21600);
+      return r.getBlob().setName('logo.png');
+    }
+    return b64 ? Utilities.newBlob(Utilities.base64Decode(b64), 'image/png', 'logo.png') : null;
+  } catch (e) { return null; }
+}
+function enviar_(ctx, para, assunto, html, interno) {
+  var texto = html.replace(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g, '$2: $1 ').replace(/<br\s*\/?>/g, '\n').replace(/<\/(p|tr|div)>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n\s*\n+/g, '\n\n').trim();
+  var o = { to: para.join(','), subject: assunto, htmlBody: html, body: texto, name: ctx.clinica.nome };
+  if (!interno && valido_(ctx.clinica.email)) o.replyTo = ctx.clinica.email;
+  if (ctx.logo) o.inlineImages = { logo: ctx.logo };
+  MailApp.sendEmail(o);
+}
+function salas_() {
+  return Object.keys(CONFIG.ROOMS).map(function (k) { return { key: k, cal: CONFIG.ROOMS[k] }; });
+}
+function listar_(cal, de, ate) {
+  var out = [], tok = null;
+  do {
+    var opt = { timeMin: iso_(de), timeMax: iso_(ate), singleEvents: true, orderBy: 'startTime', maxResults: 250, privateExtendedProperty: 'lm=1' };
+    if (tok) opt.pageToken = tok;
+    var r = Calendar.Events.list(cal, opt);
+    (r.items || []).forEach(function (e) { if (e.status !== 'cancelled') out.push(e); });
+    tok = r.nextPageToken;
+  } while (tok);
+  return out;
+}
+function marca_(x, campos) {
+  Calendar.Events.patch({ extendedProperties: { private: campos } }, x.sala.cal, x.ev.id);
+}
+function paciente_(ctx, id) {
+  if (!ctx.pacs) {
+    ctx.pacs = {};
+    var sh = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes');
+    var v = sh.getDataRange().getDisplayValues();
+    var cab = v[0] || [];
+    v.slice(1).forEach(function (r) {
+      var o = {}; cab.forEach(function (k, i) { o[k] = r[i]; });
+      if (o.id) ctx.pacs[o.id] = o;
+    });
+  }
+  return ctx.pacs[id] || null;
+}
+function destinatarios_(pac) {
+  if (!pac || pac.ativo === 'não' || pac.aceita_email !== 'sim') return [];
+  var out = [];
+  [pac.email1, pac.email2].forEach(function (e) { e = String(e || '').trim().toLowerCase(); if (valido_(e) && out.indexOf(e) < 0) out.push(e); });
+  return out;
+}
+function profs_(x) {
+  try { return JSON.parse(x.p.ther || '[]').map(function (t) { return t.n; }).filter(String); } catch (e) { return []; }
+}
+function quando_(x) {
+  var s = new Date(x.ev.start.dateTime), e = new Date(x.ev.end.dateTime);
+  var f = function (d, p) { return Utilities.formatDate(d, FUSO, p); };
+  var sem = DIAS[Number(f(s, 'u'))];
+  return {
+    semana: sem, data: f(s, 'dd/MM'), hora: f(s, 'HH:mm'), fim: f(e, 'HH:mm'),
+    duracao: Math.round((e - s) / 60000),
+    diaCurto: sem.split('-')[0] + ', ' + f(s, 'dd/MM'),
+    curto: f(s, 'dd/MM') + ' às ' + f(s, 'HH:mm'),
+    longo: sem + ', ' + f(s, 'dd/MM') + ', às ' + f(s, 'HH:mm')
+  };
+}
+function porInicio_(a, b) { return Date.parse(a.ev.start.dateTime) - Date.parse(b.ev.start.dateTime); }
+function priv_(ev) { return (ev.extendedProperties && ev.extendedProperties.private) || {}; }
+function iso_(ms) { return Utilities.formatDate(new Date(ms), FUSO, "yyyy-MM-dd'T'HH:mm:ss") + '-03:00'; }
+function dataLocal_(ms) { return Utilities.formatDate(new Date(ms), FUSO, 'yyyy-MM-dd'); }
+function valido_(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || '')); }
+function esc_(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function prop_(k, v) { var p = PropertiesService.getScriptProperties(); if (v === undefined) return p.getProperty(k); p.setProperty(k, v); }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function dono_() {
+  var ativo = Session.getActiveUser().getEmail(), dono = Session.getEffectiveUser().getEmail();
+  if (!ativo || ativo !== dono) throw new Error('Só pode ser rodado pelo editor, na conta da clínica.');
+}
+
+/* Link assinado: só quem recebeu o e-mail consegue responder por aquela sessão. */
+function assina_(txt) {
+  var sig = Utilities.computeHmacSha256Signature(txt, prop_('SEGREDO') || '');
+  return Utilities.base64EncodeWebSafe(sig).replace(/=+$/, '').slice(0, 24);
+}
+function link_(x, acao, exemplo) {
+  if (exemplo) return CONFIG.URL + '?a=exemplo';
+  var base = x.sala.key + '.' + x.ev.id;
+  return CONFIG.URL + '?t=' + encodeURIComponent(base + '.' + assina_(base)) + '&r=' + acao;
+}
+function abrir_(token) {
+  var partes = String(token || '').split('.');
+  var erro = { ok: false, titulo: 'Link inválido', msg: 'Esse link não é válido. Use o link do e-mail mais recente ou fale com a clínica.' };
+  if (partes.length !== 3 || !CONFIG.ROOMS[partes[0]] || !prop_('SEGREDO')) return erro;
+  if (assina_(partes[0] + '.' + partes[1]) !== partes[2]) return erro;
+  var sala = { key: partes[0], cal: CONFIG.ROOMS[partes[0]] }, ev;
+  try { ev = Calendar.Events.get(sala.cal, partes[1]); } catch (e) { ev = null; }
+  if (!ev || ev.status === 'cancelled' || !ev.start || !ev.start.dateTime) {
+    return { ok: false, titulo: 'Sessão não encontrada', msg: 'Essa sessão não está mais na agenda. Ela pode ter sido remarcada ou cancelada pela clínica. Qualquer dúvida, fale com a gente.' };
+  }
+  if (Date.parse(ev.end.dateTime) < Date.now()) return { ok: false, titulo: 'Essa sessão já passou', msg: 'Não dá mais para responder por este link. Qualquer dúvida, fale com a clínica.' };
+  return { ok: true, sala: sala, ev: ev };
+}

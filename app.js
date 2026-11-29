@@ -47,6 +47,8 @@
     agenda: '<rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 3v3M16 3v3"/>',
     pacientes: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.8c1.7.8 2.8 2.5 3 5.2"/>',
     evolucoes: '<rect x="5" y="3.5" width="14" height="18" rx="2"/><path d="M9 3.5V2.5h6v1M8.5 9h7M8.5 13h7M8.5 17h4"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5l8.5 6.5 8.5-6.5"/>',
+    confirmacoes: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
     equipe: '<circle cx="12" cy="7.5" r="3.5"/><path d="M5 20.5c.7-4 3.6-6 7-6s6.3 2 7 6"/>',
     salas: '<path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h9A1.5 1.5 0 0 1 16 4.5V21M2.5 21h19M12 12.5v.01M16 8h2.5a1.5 1.5 0 0 1 1.5 1.5V21"/>',
     minha: '<rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 3v3M16 3v3M8 14h3"/>',
@@ -140,7 +142,7 @@
   function navItems() {
     if (!S.role) return [];
     if (S.role.mode === 'staff') {
-      const n = [['agenda', 'Agenda'], ['pacientes', 'Pacientes']];
+      const n = [['agenda', 'Agenda'], ['confirmacoes', 'Confirmações'], ['pacientes', 'Pacientes']];
       if (isAdmin() || (S.role.person && S.role.person.atende)) n.push(['evolucoes', 'Evoluções']);
       n.push(['equipe', 'Equipe']);
       return n;
@@ -193,7 +195,7 @@
   function go(view) {
     S.view = view;
     shell('<div class="loading"><span class="spin"></span>Carregando...</div>');
-    const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes }[view];
+    const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes, confirmacoes: viewConfirmacoes }[view];
     Promise.resolve(run()).catch(fail);
   }
 
@@ -309,7 +311,7 @@
   }
   function evCard(a, i, ri) {
     if (a.manual) return `<div class="ev manual" style="position:static;padding:10px 12px"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}</span><b>${esc(a.title)}</b><span class="pr">Criado direto no Google Agenda</span></div>`;
-    return `<button class="ev c${ri}" style="position:static;width:100%;padding:10px 12px" data-act="appt" data-i="${i}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}</span><b>${esc(a.patientName)}</b><span class="pr">${esc(a.therapistName)}</span></button>`;
+    return `<button class="ev c${ri}${evCls(a)}" style="position:static;width:100%;padding:10px 12px" data-act="appt" data-i="${i}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b><span class="pr">${esc(a.therapistName)}</span></button>`;
   }
   function schedGrid(items) {
     const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -329,7 +331,7 @@
         const s = toMin(hhmm(a.start)), e = toMin(hhmm(a.end)) || 1440;
         const top = (s - start) * PX, h = Math.max(26, (e - s) * PX - 3);
         if (a.manual) return `<div class="ev manual" style="top:${top}px;height:${h}px" title="${esc(a.title)}"><span class="tm">${hhmm(a.start)}</span> <b>${esc(a.title)}</b></div>`;
-        return `<button class="ev c${ri}" style="top:${top}px;height:${h}px" data-act="appt" data-i="${i}" title="${esc(a.patientName + ' · ' + a.therapistName)}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}</span><b>${esc(a.patientName)}</b>${h > 50 ? `<span class="pr">${esc(a.therapistName)}</span>` : ''}</button>`;
+        return `<button class="ev c${ri}${evCls(a)}" style="top:${top}px;height:${h}px" data-act="appt" data-i="${i}" title="${esc(a.patientName + ' · ' + a.therapistName + (a.conf ? ' · ' + LM.CONF[a.conf] : ''))}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b>${h > 50 ? `<span class="pr">${esc(a.therapistName)}</span>` : ''}</button>`;
       }).join('');
       return `<div class="colr" style="height:${H}px">${lines}${nowLine}${evs}</div>`;
     }).join('');
@@ -337,6 +339,8 @@
       <div class="body"><div class="times" style="height:${H}px">${times}</div>${cols}</div></div>`;
   }
 
+  const evCls = a => (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' off' : '';
+  const evMark = a => a.conf === 'confirmada' ? ' <span class="mk ok" aria-label="confirmada">✓</span>' : a.conf === 'reagendar' ? ' <span class="mk re">reagendar</span>' : (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' <span class="mk no">' + (a.conf === 'cancelou' ? 'cancelou' : 'não vem') + '</span>' : '';
   function apptDetail(i) {
     const a = S.items[i]; if (!a || a.manual) return;
     modal(esc(a.patientName), `<dl class="kv">
@@ -344,6 +348,7 @@
         <dt>Sala</dt><dd>${esc(roomLabel(a.roomKey))}</dd>
         <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}</dd>
         <dt>Atendimento</dt><dd>${pagChip(a.pagamento, a.pagamentoInfo) || '<span class="muted">não informado</span>'}</dd>
+        <dt>Confirmação</dt><dd>${confChip(a.conf)}${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</dd>
         ${a.seriesId ? '<dt>Repetição</dt><dd>Faz parte de uma série semanal</dd>' : ''}
       </dl>`,
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
@@ -418,6 +423,7 @@
       return;
     }
     closeModal(); S.date = d.date;
+    pingMail(r.seriesId, pat);
     toast(r.count > 1 ? `${r.count} sessões marcadas.` : 'Sessão marcada.');
     go('agenda');
   }
@@ -461,7 +467,11 @@
       </fieldset>
       <fieldset class="fs"><legend>Responsável e contato</legend>
         <div class="grid2"><div class="field"><label>Responsável</label><input name="responsavel" value="${esc(p.responsavel || '')}"></div>
-          <div class="field"><label>Telefone</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(21) 99999-9999"></div></div>
+          <div class="field"><label>Telefone (WhatsApp)</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(21) 99999-9999"></div></div>
+        <div class="grid2"><div class="field"><label>E-mail 1</label><input type="email" name="email1" value="${esc(p.email1 || '')}" autocomplete="off" placeholder="responsavel@email.com"></div>
+          <div class="field"><label>E-mail 2 (opcional)</label><input type="email" name="email2" value="${esc(p.email2 || '')}" autocomplete="off"></div></div>
+        <label class="check"><input type="checkbox" name="aceita_email" value="1" ${p.aceita_email === 'sim' ? 'checked' : ''}> O responsável aceita receber e-mails e mensagens da clínica (agendamento, lembretes e documentos)</label>
+        <p class="fine" style="margin:4px 0 0">Com e-mail e aceite, o responsável recebe o aviso quando a sessão é marcada e um lembrete na véspera, com botões pra confirmar, reagendar ou cancelar.</p>
       </fieldset>
       <fieldset class="fs"><legend>Forma de atendimento</legend>
         <div class="field"><div class="seg">${seg('particular', 'Particular', 'paga por sessão')}${seg('plano', 'Plano de saúde', 'convênio')}${seg('pacote', 'Pacote', 'sessões fechadas')}</div></div>
@@ -476,7 +486,7 @@
       </fieldset>
       <div class="field"><label>Observações de cadastro</label><textarea name="observacoes" placeholder="Ex.: prefere horário da manhã. Não escreva informação clínica aqui.">${esc(p.observacoes || '')}</textarea></div>
       <div id="pacerr"></div>`,
-      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'pac', wide: true });
+      `${p.id && isAdmin() ? `<button type="button" class="btn danger" data-act="del-pac" data-id="${esc(p.id)}">Excluir cadastro</button>` : ''}<span class="sp"></span><button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'pac', wide: true });
     if (p.id && pag === 'pacote') {
       LM.packageUsage(S.G, cfg, p).then(u => {
         const el = document.getElementById('pacuso');
@@ -493,6 +503,132 @@
     closeModal(); toast('Paciente salvo.');
     await ensurePatients(true);
     if (S.view === 'pacientes') viewPacientes();
+  }
+
+  async function delPac(el) {
+    const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
+    const err = document.getElementById('pacerr');
+    if (!confirm('Excluir o cadastro de ' + p.nome + '? Isso não pode ser desfeito. Só funciona se ele não tiver sessão nem evolução.')) return;
+    el.disabled = true;
+    try { await LM.deletePatient(S.G, cfg, p, S.user.email, S.role.staff); }
+    catch (e) { el.disabled = false; if (err) err.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast('Cadastro excluído.');
+    await ensurePatients(true);
+    if (S.view === 'pacientes') viewPacientes();
+  }
+
+  /* ---------- e-mails automáticos (robô no Apps Script da conta da clínica) ---------- */
+  const SCRIPT_RE = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
+  function pingMail(seriesId, pat) {
+    loadClinic().then(c => {
+      if (!c.emailUrl || !SCRIPT_RE.test(c.emailUrl)) return;
+      fetch(c.emailUrl + '?a=ping&s=' + encodeURIComponent(seriesId || ''), { mode: 'no-cors' }).catch(() => {});
+      if (pat && pat.aceita_email === 'sim' && pat.email1) toast('Sessão marcada. O e-mail de aviso sai em instantes para ' + pat.email1 + '.');
+    }).catch(() => {});
+  }
+  async function mailStatus(url) {
+    if (!url) return null;
+    try { const r = await fetch(url + '?a=status', { cache: 'no-store' }); return await r.json(); }
+    catch (e) { return { unknown: true }; }
+  }
+  const when2 = iso => { const ms = LM.msOf(iso); return isNaN(ms) ? '' : br(LM.localParts(ms).date) + ' às ' + LM.localParts(ms).time; };
+  function mailSummary(url, st) {
+    if (!url) return 'Desligado. Configure para o responsável receber o aviso de agendamento e o lembrete 1 dia antes.';
+    if (!st || st.unknown) return '<span class="chip">Endereço salvo</span> Não consegui checar o robô daqui. Se os e-mails não chegarem, abra Configurar.';
+    if (!st.ligado) return '<span class="chip amber">Falta instalar</span> Rode a função "instalar" no Apps Script (passo 6).';
+    if (st.erro) return `<span class="chip red">Atenção</span> ${esc(st.erro)}`;
+    return `<span class="chip green">Ligado</span> Última verificação ${st.ultimo ? when2(st.ultimo) : 'ainda não rodou'} · ${st.cota} envios livres hoje`;
+  }
+  async function mailCode(url) {
+    const r = await fetch('robo-email.gs?v=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('Não achei o arquivo robo-email.gs no site. Confira se ele foi enviado pro GitHub.');
+    const conf = { URL: url || '', SITE: location.href.replace(/[?#].*$/, '').replace(/\/[^/]*$/, ''), SHEET_ID: cfg.SHEET_ID, DIRECTORY: cfg.DIRECTORY, ROOMS: cfg.ROOMS };
+    return '/* Gerado pelo sistema em ' + new Date().toLocaleString('pt-BR') + ' */\nvar CONFIG = ' + JSON.stringify(conf, null, 2) + ';\n\n' + (await r.text());
+  }
+  async function mailSetup() {
+    const c = await loadClinic(true);
+    const url = c.emailUrl || '';
+    const step = (n, t, b) => `<li><b>${t}</b><div>${b}</div></li>`;
+    modal('E-mails automáticos', `
+      <p class="fine" style="margin-top:0">Um pequeno robô do Google, que roda na conta da clínica e é gratuito. Ele manda o aviso quando a sessão é marcada, o lembrete às 8h da véspera e recebe as respostas do responsável (confirmar, reagendar ou cancelar), que aparecem na tela <b>Confirmações</b>. Só recebe quem tem e-mail no cadastro e o aceite marcado.</p>
+      <div class="note info" style="margin-bottom:14px">Faça tudo logado no Google com a <b>conta da clínica</b> (${esc(cfg.CLINIC_ACCOUNT || 'sistemalivremente@gmail.com')}). É ela que envia os e-mails.</div>
+      <ol class="steps">
+        ${step(1, 'Crie o projeto', 'Abra <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">script.google.com</a> (abre um projeto novo). Clique em "Projeto sem título" e dê o nome <b>LivreMente E-mails</b>.')}
+        ${step(2, 'Ligue a agenda', 'Na coluna da esquerda, ao lado de <b>Serviços</b>, clique no <b>+</b>, escolha <b>Google Calendar API</b> e clique em Adicionar.')}
+        ${step(3, 'Cole o código', 'Apague tudo o que estiver no editor, clique em <b>Copiar código</b> aqui embaixo, cole lá e salve (Ctrl+S).')}
+        ${step(4, 'Publique', 'Clique em <b>Implantar</b> > <b>Nova implantação</b> > engrenagem > <b>App da Web</b>. Executar como: <b>Eu</b>. Quem pode acessar: <b>Qualquer pessoa</b>. Clique em Implantar e autorize (Avançado > Acessar). Copie o <b>URL do app da Web</b>.')}
+        ${step(5, 'Cole o URL aqui', `<div class="toolbar" style="margin:6px 0 0"><input id="mailurl" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(url)}" style="flex:1;min-width:220px"><button class="btn primary" data-act="mail-save">Salvar URL</button></div><div id="mailurlres"></div>`)}
+        ${step(6, 'Instale', 'Com o URL salvo, clique em <b>Copiar código</b> de novo, substitua o código no Apps Script e salve. No menu de cima do editor, escolha a função <b>instalar</b> e clique em <b>Executar</b>. Autorize. Chegam 2 e-mails de exemplo na conta da clínica.')}
+      </ol>
+      <div class="toolbar" style="margin:4px 0 8px"><button class="btn" data-act="mail-copy">Copiar código</button><button class="btn" data-act="mail-check">Verificar funcionamento</button><span class="fine" id="mailcodeinfo">${url ? 'O código já vai com o URL salvo.' : 'Ainda sem URL: depois do passo 5, copie de novo.'}</span></div>
+      <div id="mailcheck"></div>
+      <details class="fine" style="margin-top:12px"><summary>Bom saber</summary><ul style="margin:8px 0 0;padding-left:18px">
+        <li>O Google libera cerca de 100 e-mails por dia numa conta gratuita. Dá pra uma clínica no começo.</li>
+        <li>O robô nunca apaga sessão. Quando o responsável cancela, a sessão fica marcada como "Cancelou" e a recepção decide.</li>
+        <li>Os links dos e-mails são assinados: só quem recebeu consegue responder por aquela sessão.</li>
+        <li>A página de resposta mostra um aviso do Google no topo ("criado por um usuário do Apps Script"). Isso é do Google e não dá pra tirar na conta gratuita.</li>
+        <li>Se eu mandar uma versão nova do robô: copie o código, cole, salve e em Implantar > Gerenciar implantações > lápis > Versão: Nova versão > Implantar.</li>
+        <li>Para parar os envios: no Apps Script, rode a função <b>desligar</b>.</li></ul></details>`,
+      `<span class="sp"></span><button class="btn" data-act="close">Fechar</button>`, { wide: true });
+  }
+
+  /* ---------- confirmações ---------- */
+  const dayLabel = d => d === LM.today() ? 'Hoje' : d === LM.localParts(Date.now() + 86400000).date ? 'Amanhã' : fmtDate(d);
+  async function viewConfirmacoes() {
+    await ensurePatients();
+    await loadClinic().catch(() => {});
+    S.confHours = S.confHours || 48;
+    const items = await LM.listUpcoming(S.G, cfg, S.confHours);
+    if (S.view !== 'confirmacoes') return;
+    S.conf = items;
+    const sel = h => `<option value="${h}" ${S.confHours === h ? 'selected' : ''}>${h === 168 ? 'Próximos 7 dias' : 'Próximas ' + h + 'h'}</option>`;
+    main(header('Confirmações', 'Sessões que estão chegando e quem ainda não confirmou', `<select data-change="conf-h">${[24, 48, 72, 168].map(sel).join('')}</select><button class="btn" data-act="conf-reload">Atualizar</button>`) + `
+      <div class="kpis" id="confk"></div>
+      <div id="conflist"></div>
+      <p class="fine" style="margin-top:10px">O botão do WhatsApp abre a conversa com a mensagem pronta. Você só aperta enviar e depois marca como confirmada aqui.</p>`);
+    paintConf();
+  }
+  function waText(a, p) {
+    const d = dateOf(a.start);
+    const resp = String((p && p.responsavel) || '').trim().split(/\s+/)[0];
+    return `Oi${resp ? ', ' + resp : ''}! Tudo bem? Aqui é do Espaço LivreMente Terapias. Passando pra confirmar a sessão de ${a.patientName}, ${fmtDate(d).split(',')[0].toLowerCase()} (${d.slice(8, 10)}/${d.slice(5, 7)}) às ${hhmm(a.start)}, com ${a.therapistName}. Você consegue confirmar a presença? Obrigado!`;
+  }
+  const cfgMail = () => !!(S.clinic && S.clinic.emailUrl);
+  function confChip(conf, by) {
+    const viaMail = by === 'e-mail do responsável' ? ' <span class="via">pelo e-mail</span>' : '';
+    if (conf === 'confirmada') return '<span class="chip green">Confirmada</span>' + viaMail;
+    if (conf === 'nao_vem') return '<span class="chip red">Não vem</span>';
+    if (conf === 'cancelou') return '<span class="chip red">Cancelou</span>' + viaMail;
+    if (conf === 'reagendar') return '<span class="chip amber">Quer reagendar</span>' + viaMail;
+    return '<span class="chip">Pendente</span>';
+  }
+  function paintConf() {
+    const el = document.getElementById('conflist'); if (!el) return;
+    const items = S.conf || [];
+    const n = f => items.filter(f).length;
+    const pend = n(a => !a.conf), ok = n(a => a.conf === 'confirmada'), re = n(a => a.conf === 'reagendar'), no = n(a => a.conf === 'nao_vem' || a.conf === 'cancelou');
+    const k = document.getElementById('confk');
+    const kp = (l, v, cls, sub) => `<div class="card kpi ${cls}"><div class="l">${l}</div><div class="v">${v}${sub ? ` <small>${sub}</small>` : ''}</div></div>`;
+    if (k) k.innerHTML = kp('Pendentes', pend, pend ? 'k-amber' : '', 'de ' + items.length) + kp('Confirmadas', ok, ok ? 'k-green' : '') + kp('Querem reagendar', re, re ? 'k-amber' : '') + kp('Não vêm / cancelaram', no, no ? 'k-red' : '');
+    if (!items.length) { el.innerHTML = '<div class="card"><div class="empty">Nenhuma sessão nesse período.</div></div>'; return; }
+    const days = []; items.forEach((a, i) => { const d = dateOf(a.start); let g = days.find(x => x.d === d); if (!g) days.push(g = { d, list: [] }); g.list.push(i); });
+    el.innerHTML = days.map(g => `<h3 style="margin:18px 0 8px">${esc(dayLabel(g.d))}</h3><div class="card"><table class="tbl conf-tbl"><tbody>` + g.list.map(i => {
+      const a = items[i], p = S.patients.find(x => x.id === a.patientId);
+      const link = LM.waLink(p && p.telefone, waText(a, p));
+      const chip = confChip(a.conf, a.confBy);
+      const mail = a.mailSent === 'sem-email' || (!a.mailSent && (!(p && p.aceita_email === 'sim') || a.conf === 'cancelou' || a.conf === 'nao_vem' || !(cfgMail()))) ? '' :
+        `<span class="mailinfo" title="E-mails automáticos">${ic('mail')}${a.remSent && a.remSent !== 'sem-email' ? 'Lembrete enviado' : a.mailSent && a.mailSent !== 'sem-email' ? 'Aviso enviado' : 'E-mail na fila'}</span>`;
+      return `<tr><td style="width:72px"><b>${hhmm(a.start)}</b></td>
+        <td><div class="n">${esc(a.patientName)}</div><div class="s">${esc(a.therapistName)} · ${esc(roomLabel(a.roomKey))}${p && p.responsavel ? ' · ' + esc(p.responsavel) : ''}</div>
+          ${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</td>
+        <td>${chip}${mail ? '<div>' + mail + '</div>' : ''}</td>
+        <td class="cact"><div class="acts2">
+          ${link ? `<a class="btn small" href="${link}" target="_blank" rel="noopener">WhatsApp</a>` : `<button class="btn small" disabled title="Falta um telefone válido no cadastro">Sem WhatsApp</button>`}
+          ${a.conf !== 'confirmada' ? `<button class="btn small" data-act="conf-set" data-i="${i}" data-s="confirmada">Confirmar</button>` : ''}
+          ${a.conf !== 'nao_vem' && a.conf !== 'cancelou' ? `<button class="btn small" data-act="conf-set" data-i="${i}" data-s="nao_vem">Não vem</button>` : ''}
+          ${a.conf ? `<button class="btn small ghost" data-act="conf-set" data-i="${i}" data-s="">Desfazer</button>` : ''}
+          <button class="btn small danger" data-act="conf-cancel" data-i="${i}">Cancelar sessão</button></div></td></tr>`;
+    }).join('') + '</tbody></table></div>').join('');
   }
 
   /* ---------- equipe ---------- */
@@ -512,11 +648,13 @@
         <td style="text-align:right" class="hide-m">${edit ? '<span class="muted">Editar</span>' : ''}</td></tr>`; }).join('')}
       </tbody></table></div>
       ${isAdmin() ? `<div class="card pad" style="margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 4px">Dados da clínica</h3><div class="fine" id="clinicsum">Carregando...</div></div><button class="btn" data-act="clinic-edit">Editar dados</button></div>` : ''}
+      ${isAdmin() ? `<div class="card pad" style="margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 4px">E-mails automáticos</h3><div class="fine" id="mailsum">Carregando...</div></div><button class="btn" data-act="mail-setup">Configurar</button></div>` : ''}
       <div class="card pad" style="margin-top:16px"><h3>O que cada perfil vê</h3><dl class="kv">
         <dt>Administrador</dt><dd>Tudo, inclusive cadastrar pessoas e ler as evoluções de todos.</dd>
         <dt>Gerente</dt><dd>Agenda, pacientes e equipe (só leitura da equipe). Não vê evoluções.</dd>
         <dt>Recepção</dt><dd>Agenda e cadastro de pacientes. Não vê evoluções.</dd>
         <dt>Terapeuta</dt><dd>A própria agenda, as salas livres e as próprias evoluções. Não vê responsável, telefone nem forma de pagamento.</dd></dl></div>`);
+    if (isAdmin()) loadClinic().then(c => mailStatus(c.emailUrl).then(st => { const el = document.getElementById('mailsum'); if (el) el.innerHTML = mailSummary(c.emailUrl, st); }));
     if (isAdmin()) loadClinic().then(c => { const el = document.getElementById('clinicsum'); if (el) el.innerHTML = `${esc(c.nome)} · ${c.cnpj ? 'CNPJ ' + esc(c.cnpj) : '<span style="color:var(--red)">CNPJ não preenchido (sai nos documentos)</span>'}<br>${esc(c.endereco)}`; });
   }
   async function loadClinic(force) {
@@ -533,7 +671,7 @@
   }
   async function submitClinic(f) {
     const d = Object.fromEntries(new FormData(f));
-    try { S.clinic = await LM.saveClinicInfo(S.G, cfg, d, S.user.email, S.role.staff); }
+    try { S.clinic = await LM.saveClinicInfo(S.G, cfg, Object.assign({}, await loadClinic(true), d), S.user.email, S.role.staff); }
     catch (e) { document.getElementById('clinicerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
     closeModal(); toast('Dados da clínica salvos.'); if (S.view === 'equipe') viewEquipe();
   }
@@ -898,6 +1036,41 @@
       const n = await LM.cancelAppointment(S.G, cfg, a, el.dataset.all === '1');
       closeModal(); toast(n > 1 ? n + ' sessões canceladas.' : 'Sessão cancelada.'); return viewAgenda();
     },
+    'del-pac': el => delPac(el),
+    'mail-setup': () => mailSetup(),
+    'mail-save': async el => {
+      const v = document.getElementById('mailurl').value.trim(), out = document.getElementById('mailurlres');
+      if (v && !SCRIPT_RE.test(v)) { out.innerHTML = '<div class="note bad" style="margin-top:8px">Esse não parece o URL do app da Web. Ele começa com https://script.google.com/macros/s/ e termina com /exec.</div>'; return; }
+      el.disabled = true;
+      S.clinic = await LM.saveClinicInfo(S.G, cfg, Object.assign({}, await loadClinic(true), { emailUrl: v }), S.user.email, S.role.staff);
+      el.disabled = false;
+      out.innerHTML = `<div class="note ${v ? 'good' : 'info'}" style="margin-top:8px">${v ? 'URL salvo. Agora copie o código de novo (passo 6).' : 'URL removido. O sistema não avisa mais o robô.'}</div>`;
+      const i = document.getElementById('mailcodeinfo'); if (i) i.textContent = v ? 'O código já vai com o URL salvo.' : 'Ainda sem URL.';
+    },
+    'mail-copy': async () => {
+      const txt = await mailCode((await loadClinic()).emailUrl);
+      try { await navigator.clipboard.writeText(txt); toast('Código copiado. Cole no Apps Script.'); }
+      catch (e) { modal('Copie o código', `<textarea readonly style="min-height:320px;font:12px monospace">${esc(txt)}</textarea>`, '<span class="sp"></span><button class="btn" data-act="close">Fechar</button>', { wide: true }); }
+    },
+    'mail-check': async () => {
+      const c = await loadClinic(true), box = document.getElementById('mailcheck');
+      box.innerHTML = '<div class="note info">Verificando...</div>';
+      const st = await mailStatus(c.emailUrl);
+      box.innerHTML = `<div class="note ${st && st.ligado && !st.erro ? 'good' : 'warn'}">${mailSummary(c.emailUrl, st)}</div>`;
+    },
+    'conf-reload': () => viewConfirmacoes(),
+    'conf-set': async el => {
+      const a = S.conf[Number(el.dataset.i)]; el.disabled = true;
+      await LM.setConfirmation(S.G, cfg, a, el.dataset.s, S.user.email);
+      a.conf = el.dataset.s; a.confBy = S.user.email; a.confObs = ''; paintConf();
+    },
+    'conf-cancel': async el => {
+      const a = S.conf[Number(el.dataset.i)];
+      if (!confirm('Cancelar a sessão de ' + a.patientName + '? Isso apaga a sessão da agenda.')) return;
+      el.disabled = true;
+      await LM.cancelAppointment(S.G, cfg, a, false);
+      toast('Sessão cancelada.'); return viewConfirmacoes();
+    },
     'new-pac': () => patForm(null),
     'edit-pac': el => patForm(S.patients[Number(el.dataset.i)]),
     'new-staff': () => staffForm(null),
@@ -954,6 +1127,7 @@
     },
     pres: el => document.getElementById('evo-sess').classList.toggle('hidden', el.value === 'faltou'),
     pfil: () => paintPatients(),
+    'conf-h': el => { S.confHours = Number(el.value); viewConfirmacoes(); },
     'anam-area': el => { const q = document.getElementById('areaq'); if (q) q.textContent = el.value ? window.LMDocs.AREAS[el.value][1] : ''; },
     perfil: () => syncPerfil()
   };

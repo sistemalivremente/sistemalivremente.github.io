@@ -18,7 +18,7 @@
   const PROFILE_LABEL = { admin: 'Administrador', gerente: 'Gerente', recepcao: 'Recepção', terapeuta: 'Terapeuta' };
 
   const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
-    'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio'];
+    'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email'];
   const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
     'presenca', 'intervencao', 'como_chegou', 'como_saiu', 'evolucao', 'autor_email', 'autor_nome', 'criado_em'];
@@ -270,7 +270,7 @@
     const admin = person.perfil === 'admin';
     g.push({ kind: 'sheet', id: cfg.SHEET_ID, role: 'writer', label: 'planilha de cadastros' });
     roomG(admin ? 'owner' : 'writer');
-    if (admin) g.push({ kind: 'cal', id: cfg.DIRECTORY, role: 'owner', label: 'diretório' });
+    g.push({ kind: 'cal', id: cfg.DIRECTORY, role: admin ? 'owner' : 'reader', label: 'diretório' });
     if (person.atende && person.calId) g.push({ kind: 'cal', id: person.calId, role: admin ? 'owner' : 'writer', label: 'agenda própria' });
     if (person.atende && person.evoId) g.push({ kind: 'sheet', id: person.evoId, role: 'writer', label: 'evoluções próprias' });
     atendem.forEach(s => {
@@ -465,7 +465,17 @@
     const pagamento = input.pagamento;
     if (!PAGAMENTO[pagamento]) throw new Error('Marque se é particular, plano de saúde ou pacote.');
     const t = v => String(v || '').trim();
+    const mail = v => String(v || '').trim().toLowerCase();
+    const okMail = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
+    const email1 = mail(input.email1), email2 = mail(input.email2);
+    if (email1 && !okMail(email1)) throw new Error('O e-mail 1 não parece certo. Confira.');
+    if (email2 && !okMail(email2)) throw new Error('O e-mail 2 não parece certo. Confira.');
+    if (email2 && !email1) throw new Error('Preencha o e-mail 1 antes do 2.');
+    if (email1 && email1 === email2) throw new Error('Os dois e-mails são iguais.');
+    const aceita = (email1 || email2) && (input.aceita_email === true || input.aceita_email === '1' || input.aceita_email === 'sim');
+    if ((email1 || email2) && !aceita) throw new Error('Marque que o responsável aceita receber e-mails da clínica.');
     const base = {
+      email1, email2, aceita_email: aceita ? 'sim' : '',
       nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
       observacoes: t(input.observacoes), ativo: input.ativo === false ? 'não' : 'sim', pagamento,
       convenio: '', carteirinha: '', validade_carteirinha: '', pacote_sessoes: '', pacote_inicio: ''
@@ -494,6 +504,40 @@
     const rec = Object.assign({}, curObj, base, { atualizado_em: now });
     await G.updateValues(cfg.SHEET_ID, range, [toRow(PAC_HEADERS, rec)]);
     return rec;
+  }
+
+  /* Histórico do paciente: sessões na agenda e evoluções. Só administrador consegue ver as evoluções de todos. */
+  async function patientHistory(G, cfg, patient, staff) {
+    const from = localISO(Date.now() - 800 * DAY), to = localISO(Date.now() + 800 * DAY);
+    let sessions = 0;
+    for (const r of ROOMS) {
+      const evs = await G.listEvents(cfg.ROOMS[r.key], from, to, { privateExtendedProperty: 'patientId=' + patient.id });
+      sessions += evs.filter(e => e.start && e.start.dateTime).length;
+    }
+    let evolutions = 0;
+    for (const p of (staff || []).filter(x => x.evoId)) {
+      const all = await listEvolutions(G, p.evoId);
+      evolutions += all.filter(e => e.paciente_id === patient.id).length;
+    }
+    return { sessions, evolutions };
+  }
+
+  /* Exclusão de verdade só para cadastro sem nenhum histórico (teste, duplicado). Quem tem histórico só inativa. */
+  async function deletePatient(G, cfg, patient, who, staff) {
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem excluir um cadastro.');
+    const h = await patientHistory(G, cfg, patient, staff);
+    if (h.sessions || h.evolutions) {
+      const parts = [];
+      if (h.sessions) parts.push(h.sessions + (h.sessions === 1 ? ' sessão na agenda' : ' sessões na agenda'));
+      if (h.evolutions) parts.push(h.evolutions + (h.evolutions === 1 ? ' registro de evolução' : ' registros de evolução'));
+      const err = new Error('Esse paciente tem ' + parts.join(' e ') + ' e por isso não pode ser excluído. Use "Inativar", que tira ele das listas e mantém o histórico.');
+      err.hasHistory = true; throw err;
+    }
+    const range = `Pacientes!A${patient._row}:${PAC_COL}${patient._row}`;
+    const cur = (await G.getValues(cfg.SHEET_ID, range))[0] || [];
+    if (toObj(PAC_HEADERS, cur).id !== patient.id) throw new Error('O cadastro mudou enquanto você olhava. Feche e abra de novo.');
+    await G.updateValues(cfg.SHEET_ID, range, [PAC_HEADERS.map(() => '')]);
+    return true;
   }
 
   /* Pacote: quantas sessões já foram marcadas desde o início. */
@@ -530,7 +574,8 @@
           const ther = therOf(p);
           out.push(Object.assign(base, {
             apptId: p.apptId, patientName: p.patientName, patientId: p.patientId, therapists: ther,
-            therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId, pagamento: p.pagamento || '', pagamentoInfo: p.pagInfo || ''
+            therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId, pagamento: p.pagamento || '', pagamentoInfo: p.pagInfo || '',
+            conf: CONF[p.conf] ? p.conf : '', confObs: p.confObs || ''
           }));
         } else out.push(Object.assign(base, { manual: true, title: e.summary || 'Ocupado' }));
       });
@@ -642,6 +687,47 @@
     return { ok: true, count: done.length, seriesId };
   }
 
+  /* ---------- confirmação das sessões (recepção, gerente, admin) ---------- */
+  const CONF = { confirmada: 'Confirmada', nao_vem: 'Não vem', reagendar: 'Quer reagendar', cancelou: 'Cancelou' };
+  async function listUpcoming(G, cfg, hours) {
+    const now = Date.now();
+    const min = localISO(now), max = localISO(now + (hours || 72) * 3600000);
+    const out = [];
+    await Promise.all(ROOMS.map(async r => {
+      const evs = await G.listEvents(cfg.ROOMS[r.key], min, max);
+      evs.forEach(e => {
+        const p = propsOf(e);
+        if (p.lm !== '1' || !e.start || !e.start.dateTime) return;
+        const ther = therOf(p);
+        out.push({
+          roomKey: r.key, start: e.start.dateTime, end: e.end.dateTime, eventId: e.id, apptId: p.apptId, patientId: p.patientId, patientName: p.patientName,
+          therapists: ther, therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId,
+          conf: CONF[p.conf] ? p.conf : '', confBy: p.confBy || '', confAt: p.confAt || '', confObs: p.confObs || '',
+          mailSent: p.mailSent || '', remSent: p.remSent || ''
+        });
+      });
+    }));
+    out.sort((a, b) => msOf(a.start) - msOf(b.start));
+    return out;
+  }
+  async function setConfirmation(G, cfg, appt, status, who) {
+    if (status && !CONF[status]) throw new Error('Status inválido.');
+    await G.patchEvent(cfg.ROOMS[appt.roomKey], appt.eventId, { extendedProperties: { private: { conf: status || '', confBy: status ? who : '', confAt: status ? new Date().toISOString() : '', confObs: '' } } });
+    return true;
+  }
+  /* Link do WhatsApp com a mensagem pronta. Devolve null se o número não der pra usar. */
+  function waNumber(phone) {
+    let d = String(phone || '').replace(/\D/g, '');
+    if (d.startsWith('00')) d = d.slice(2);
+    if (d.startsWith('0')) d = d.replace(/^0+/, '');
+    if (d.length === 10 || d.length === 11) d = '55' + d;
+    return (d.startsWith('55') && (d.length === 12 || d.length === 13)) ? d : null;
+  }
+  function waLink(phone, text) {
+    const n = waNumber(phone);
+    return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent(text) : null;
+  }
+
   async function cancelAppointment(G, cfg, appt, wholeSeries) {
     const roomCal = cfg.ROOMS[appt.roomKey];
     let targets = [{ eventId: appt.eventId, cals: (appt.therapists || []).map(t => t.calId) }];
@@ -731,7 +817,8 @@
   /* ---------- dados da clínica (ficam no diretório: admins editam, terapeutas leem) ---------- */
   const CLINIC_DEFAULT = {
     nome: 'Espaço LivreMente Terapias', cnpj: '', endereco: 'Av. José Mariano Passos, 1408, casa 2, Centro, Belford Roxo/RJ, CEP 26130-570',
-    telefone: '(21) 96607-1242 · (21) 96867-4647', email: 'espacolivrementerapias@gmail.com', instagram: '@livrementeterapias', cidade: 'Belford Roxo'
+    telefone: '(21) 96607-1242 · (21) 96867-4647', email: 'espacolivrementerapias@gmail.com', instagram: '@livrementeterapias', cidade: 'Belford Roxo',
+    emailUrl: ''
   };
   async function getClinicInfo(G, cfg) {
     try {
@@ -788,7 +875,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, listUpcoming, setConfirmation, waLink, waNumber, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT
   };
   root.LM = api;
