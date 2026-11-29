@@ -17,8 +17,16 @@
   const PROFILES = ['admin', 'gerente', 'recepcao', 'terapeuta'];
   const PROFILE_LABEL = { admin: 'Administrador', gerente: 'Gerente', recepcao: 'Recepção', terapeuta: 'Terapeuta' };
 
-  const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por'];
-  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo'];
+  const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
+    'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio'];
+  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro'];
+  const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
+    'presenca', 'intervencao', 'como_chegou', 'como_saiu', 'evolucao', 'autor_email', 'autor_nome', 'criado_em'];
+  const PAGAMENTO = { particular: 'Particular', plano: 'Plano de saúde', pacote: 'Pacote' };
+  const ESTADOS = ['Bem', 'Tranquila', 'Agitada', 'Chorosa', 'Sonolenta', 'Resistente', 'Outro'];
+  const col = n => { let s = ''; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
+  const PAC_COL = col(PAC_HEADERS.length), EQP_COL = col(EQP_HEADERS.length), EVO_COL = col(EVO_HEADERS.length);
+  const byName = (a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt', { sensitivity: 'base' });
 
   /* ---------- utilidades ---------- */
   const pad = n => String(n).padStart(2, '0');
@@ -156,6 +164,7 @@
         const d = await req('GET', `${CAL}/calendars/${enc(calId)}/events?${q}`);
         return d.items || [];
       },
+      patchEvent: (calId, evId, ev) => req('PATCH', `${CAL}/calendars/${enc(calId)}/events/${enc(evId)}?sendUpdates=none`, ev),
       insertEvent: (calId, ev) => req('POST', `${CAL}/calendars/${enc(calId)}/events?sendUpdates=none`, ev),
       deleteEvent: async (calId, evId) => {
         try { await req('DELETE', `${CAL}/calendars/${enc(calId)}/events/${enc(evId)}?sendUpdates=none`); }
@@ -202,11 +211,18 @@
 
   /* ---------- perfil e acesso ---------- */
   async function listStaff(G, cfg) {
-    const rows = await G.getValues(cfg.SHEET_ID, 'Equipe!A2:G');
+    const rows = await G.getValues(cfg.SHEET_ID, `Equipe!A2:${EQP_COL}`);
     return rows.map((r, i) => {
       const o = toObj(EQP_HEADERS, r, i + 2);
-      return { email: o.email, nome: o.nome, perfil: o.perfil, especialidade: o.especialidade, atende: yes(o.atende), calId: o.calendario_id, ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
+      return { email: o.email, nome: o.nome, perfil: o.perfil, especialidade: o.especialidade, atende: yes(o.atende), calId: o.calendario_id,
+        evoId: o.evolucao_id, registro: o.registro || '', ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
     }).filter(s => s.email);
+  }
+
+  function parseDir(desc) {
+    desc = String(desc || '').trim();
+    try { const o = JSON.parse(desc); return { calId: o.cal || '', evoId: o.evo || '', nome: o.nome || '', especialidade: o.esp || '', registro: o.reg || '' }; }
+    catch (e) { return { calId: desc, evoId: '', nome: '', especialidade: '', registro: '' }; }
   }
 
   /* Descobre quem entrou. Quem não consegue abrir a planilha só pode ser terapeuta. */
@@ -217,7 +233,7 @@
       const staff = await listStaff(G, cfg);
       const row = staff.find(s => normEmail(s.email) === me && s.ativo);
       if (row && row.perfil !== 'terapeuta') return { mode: 'staff', perfil: row.perfil, person: row, staff };
-      if (row) return { mode: 'terapeuta', person: row, calId: row.calId, staff };
+      if (row) return { mode: 'terapeuta', person: row, calId: row.calId, evoId: row.evoId, staff };
       return { mode: 'none' };
     } catch (e) {
       if (e.status !== 403 && e.status !== 404) throw e;
@@ -228,27 +244,41 @@
     catch (e) { if (e.status === 403 || e.status === 404) return { mode: 'none' }; throw e; }
     const ev = found.find(x => x.summary === hash && x.description);
     if (!ev) return { mode: 'none' };
-    return { mode: 'terapeuta', person: { email, nome: '' }, calId: ev.description.trim() };
-  }
-
-  function grantsFor(person, staff, cfg) {
-    const g = [];
-    const rooms = ROOMS.map(r => cfg.ROOMS[r.key]);
-    if (person.perfil === 'terapeuta') {
-      rooms.forEach(id => g.push({ kind: 'cal', id, role: 'freeBusyReader' }));
-      g.push({ kind: 'cal', id: cfg.DIRECTORY, role: 'reader' });
-      if (person.calId) g.push({ kind: 'cal', id: person.calId, role: 'reader' });
-    } else {
-      g.push({ kind: 'sheet', id: cfg.SHEET_ID, role: 'writer' });
-      rooms.forEach(id => g.push({ kind: 'cal', id, role: 'writer' }));
-      const cals = new Set(staff.filter(s => s.atende && s.calId && s.ativo).map(s => s.calId));
-      if (person.atende && person.calId) cals.add(person.calId);
-      cals.forEach(id => g.push({ kind: 'cal', id, role: 'writer' }));
-    }
-    return g;
+    const d = parseDir(ev.description);
+    return { mode: 'terapeuta', person: { email, nome: d.nome, especialidade: d.especialidade, registro: d.registro, calId: d.calId, evoId: d.evoId }, calId: d.calId, evoId: d.evoId };
   }
 
   const isOwner = (cfg, email) => !!cfg.CLINIC_ACCOUNT && normEmail(email) === normEmail(cfg.CLINIC_ACCOUNT);
+  function canManage(cfg, staff, who) {
+    if (isOwner(cfg, who)) return true;
+    const me = staff.find(s => normEmail(s.email) === normEmail(who) && s.ativo);
+    return !!me && me.perfil === 'admin';
+  }
+
+  /* O que cada perfil recebe no Google. Admin vira dono das agendas para poder liberar acessos. */
+  function grantsFor(person, staff, cfg) {
+    const g = [];
+    const roomG = role => ROOMS.forEach(r => g.push({ kind: 'cal', id: cfg.ROOMS[r.key], role, label: r.label }));
+    const atendem = staff.filter(s => s.ativo && s.atende && normEmail(s.email) !== normEmail(person.email));
+    if (person.perfil === 'terapeuta') {
+      roomG('freeBusyReader');
+      g.push({ kind: 'cal', id: cfg.DIRECTORY, role: 'reader', label: 'diretório' });
+      if (person.calId) g.push({ kind: 'cal', id: person.calId, role: 'reader', label: 'agenda própria' });
+      if (person.evoId) g.push({ kind: 'sheet', id: person.evoId, role: 'writer', label: 'evoluções próprias' });
+      return g;
+    }
+    const admin = person.perfil === 'admin';
+    g.push({ kind: 'sheet', id: cfg.SHEET_ID, role: 'writer', label: 'planilha de cadastros' });
+    roomG(admin ? 'owner' : 'writer');
+    if (admin) g.push({ kind: 'cal', id: cfg.DIRECTORY, role: 'owner', label: 'diretório' });
+    if (person.atende && person.calId) g.push({ kind: 'cal', id: person.calId, role: admin ? 'owner' : 'writer', label: 'agenda própria' });
+    if (person.atende && person.evoId) g.push({ kind: 'sheet', id: person.evoId, role: 'writer', label: 'evoluções próprias' });
+    atendem.forEach(s => {
+      if (s.calId) g.push({ kind: 'cal', id: s.calId, role: admin ? 'owner' : 'writer', label: 'agenda de ' + s.nome });
+      if (admin && s.evoId) g.push({ kind: 'sheet', id: s.evoId, role: 'writer', label: 'evoluções de ' + s.nome });
+    });
+    return g;
+  }
 
   async function applyGrants(G, cfg, email, grants) {
     const failed = [];
@@ -257,80 +287,145 @@
       try {
         if (g.kind === 'sheet') await G.shareFile(g.id, email, g.role);
         else await G.shareCalendar(g.id, email, g.role);
-      } catch (e) { failed.push({ grant: g, error: e.message }); }
+      } catch (e) { failed.push({ email, grant: g, error: e.message }); }
     }
     return failed;
   }
 
-  async function revokeAll(G, cfg, email, staff) {
+  /* Tira só o que a pessoa tinha e deixou de ter. */
+  async function revokeDiff(G, cfg, email, oldG, newG) {
     if (isOwner(cfg, email)) return [];
-    const cals = new Set(ROOMS.map(r => cfg.ROOMS[r.key]));
-    cals.add(cfg.DIRECTORY);
-    staff.filter(s => s.calId).forEach(s => cals.add(s.calId));
+    const keep = new Set(newG.map(g => g.kind + ':' + g.id));
     const failed = [];
-    for (const id of cals) {
-      try { await G.unshareCalendar(id, email); } catch (e) { failed.push({ id, error: e.message }); }
+    for (const g of oldG) {
+      if (keep.has(g.kind + ':' + g.id)) continue;
+      try {
+        if (g.kind === 'sheet') await G.unshareFile(g.id, email);
+        else await G.unshareCalendar(g.id, email);
+      } catch (e) { failed.push({ email, grant: Object.assign({}, g, { revoke: true }), error: e.message }); }
     }
-    try { await G.unshareFile(cfg.SHEET_ID, email); } catch (e) { failed.push({ id: cfg.SHEET_ID, error: e.message }); }
     return failed;
   }
 
-  /* Cadastra ou atualiza uma pessoa da equipe. Só a conta da clínica consegue compartilhar. */
-  async function saveStaff(G, cfg, input, who) {
-    if (!isOwner(cfg, who)) throw new Error('Só a conta da clínica pode cadastrar ou alterar acessos. Entre com ela.');
-    const staff = await listStaff(G, cfg);
-    const email = String(input.email || '').trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('E-mail inválido.');
-    if (!PROFILES.includes(input.perfil)) throw new Error('Perfil inválido.');
-    if (!String(input.nome || '').trim()) throw new Error('Informe o nome.');
-    const existing = staff.find(s => normEmail(s.email) === normEmail(email));
-    const atende = input.perfil === 'terapeuta' ? true : !!input.atende;
+  async function createEvoSheet(G, nome) {
+    const sh = await G.createSpreadsheet('LivreMente · Evoluções · ' + nome, ['Evolucoes']);
+    await G.updateValues(sh.spreadsheetId, `Evolucoes!A1:${EVO_COL}1`, [EVO_HEADERS]);
+    return sh.spreadsheetId;
+  }
 
-    let calId = existing ? existing.calId : '';
-    if (atende && !calId) {
-      const cal = await G.createCalendar('Agenda · ' + input.nome.trim());
-      calId = cal.id;
-    }
-    const person = { email, nome: input.nome.trim(), perfil: input.perfil, especialidade: (input.especialidade || '').trim(), atende, calId, ativo: true };
+  /* Diretório: é por ele que o terapeuta (sem acesso à planilha) acha a agenda e as evoluções dele. */
+  async function ensureDirectory(G, cfg, person) {
+    const hash = await sha256Hex(normEmail(person.email));
+    const desc = JSON.stringify({ cal: person.calId, evo: person.evoId || '', nome: person.nome || '', esp: person.especialidade || '', reg: person.registro || '' });
+    const found = (await G.searchEvents(cfg.DIRECTORY, hash)).filter(x => x.summary === hash);
+    if (found.length && found[0].description === desc) return;
+    for (const f of found) await G.deleteEvent(cfg.DIRECTORY, f.id);
+    await G.insertEvent(cfg.DIRECTORY, {
+      summary: hash, description: desc, start: { date: '2000-01-01' }, end: { date: '2000-01-02' },
+      extendedProperties: { private: { lm: 'dir' } }
+    });
+  }
 
-    // diretório: é por ele que o terapeuta (sem acesso à planilha) encontra a própria agenda
-    if (atende) {
-      const hash = await sha256Hex(normEmail(email));
-      const found = await G.searchEvents(cfg.DIRECTORY, hash);
-      if (!found.some(x => x.summary === hash)) {
-        await G.insertEvent(cfg.DIRECTORY, {
-          summary: hash, description: calId,
-          start: { date: '2000-01-01' }, end: { date: '2000-01-02' },
-          extendedProperties: { private: { lm: 'dir' } }
-        });
+  async function ensureHeaders(G, cfg, tab, headers) {
+    const key = '_hdr_' + tab;
+    if (cfg[key]) return;
+    const cur = (await G.getValues(cfg.SHEET_ID, `${tab}!A1:${col(headers.length)}1`))[0] || [];
+    if (cur.length < headers.length) await G.updateValues(cfg.SHEET_ID, `${tab}!A1:${col(headers.length)}1`, [headers]);
+    cfg[key] = true;
+  }
+
+  const staffRow = p => toRow(EQP_HEADERS, { email: p.email, nome: p.nome, perfil: p.perfil, especialidade: p.especialidade,
+    atende: p.atende ? 'sim' : 'não', calendario_id: p.calId || '', ativo: p.ativo === false ? 'não' : 'sim', evolucao_id: p.evoId || '', registro: p.registro || '' });
+
+  /* Cria o que falta para quem atende: agenda própria, planilha de evoluções e entrada no diretório. */
+  async function provision(G, cfg, person, who) {
+    const made = [];
+    if (person.atende && !person.calId) { person.calId = (await G.createCalendar('Agenda · ' + person.nome)).id; made.push({ kind: 'cal', id: person.calId }); }
+    if (person.atende && !person.evoId) { person.evoId = await createEvoSheet(G, person.nome); made.push({ kind: 'sheet', id: person.evoId }); }
+    const failed = [];
+    if (!isOwner(cfg, who)) {        // quem criou foi um admin: a conta da clínica precisa ser dona também
+      for (const m of made) {
+        try {
+          if (m.kind === 'cal') await G.shareCalendar(m.id, cfg.CLINIC_ACCOUNT, 'owner');
+          else await G.shareFile(m.id, cfg.CLINIC_ACCOUNT, 'writer');
+        } catch (e) { failed.push({ email: cfg.CLINIC_ACCOUNT, grant: { kind: m.kind, id: m.id, label: 'conta da clínica' }, error: e.message }); }
       }
     }
+    if (person.atende) await ensureDirectory(G, cfg, person);
+    return { made, failed };
+  }
 
-    const row = toRow(EQP_HEADERS, { email, nome: person.nome, perfil: person.perfil, especialidade: person.especialidade, atende: atende ? 'sim' : 'não', calendario_id: calId, ativo: 'sim' });
-    if (existing) await G.updateValues(cfg.SHEET_ID, `Equipe!A${existing._row}:G${existing._row}`, [row]);
-    else await G.appendValues(cfg.SHEET_ID, 'Equipe!A:G', [row]);
+  /* Cadastra ou atualiza uma pessoa da equipe. Conta da clínica e administradores podem. */
+  async function saveStaff(G, cfg, input, who) {
+    await ensureHeaders(G, cfg, 'Equipe', EQP_HEADERS);
+    const staff = await listStaff(G, cfg);
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem cadastrar ou alterar acessos.');
+    const email = String(input.email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('E-mail inválido.');
+    if (!PROFILES.includes(input.perfil)) throw new Error('Escolha o perfil.');
+    if (!String(input.nome || '').trim()) throw new Error('Informe o nome.');
+    if (isOwner(cfg, email)) throw new Error('A conta da clínica não pode ser alterada por aqui.');
+    const existing = staff.find(s => normEmail(s.email) === normEmail(email));
+    if (existing && normEmail(email) === normEmail(who) && existing.perfil !== input.perfil) throw new Error('Você não pode mudar o seu próprio perfil. Peça a outro administrador.');
+    const atende = input.perfil === 'terapeuta' ? true : !!input.atende;
+    const person = { email, nome: input.nome.trim(), perfil: input.perfil, especialidade: (input.especialidade || '').trim(), registro: String(input.registro || '').trim(), atende,
+      calId: existing ? existing.calId : '', evoId: existing ? existing.evoId : '', ativo: true };
+
+    const prov = await provision(G, cfg, person, who);
+    if (existing) await G.updateValues(cfg.SHEET_ID, `Equipe!A${existing._row}:${EQP_COL}${existing._row}`, [staffRow(person)]);
+    else await G.appendValues(cfg.SHEET_ID, `Equipe!A:${EQP_COL}`, [staffRow(person)]);
 
     const everyone = existing ? staff.map(s => normEmail(s.email) === normEmail(email) ? person : s) : staff.concat([person]);
-    if (existing) await revokeAll(G, cfg, email, staff);
-    let failed = await applyGrants(G, cfg, email, grantsFor(person, everyone, cfg));
+    let failed = prov.failed;
+    const newG = grantsFor(person, everyone, cfg);
+    if (existing && existing.ativo) {
+      // só mexe no que mudou: editar nome ou registro não reaplica nada
+      const oldG = grantsFor(existing, staff, cfg);
+      const had = new Set(oldG.map(g => g.kind + ':' + g.id + ':' + g.role));
+      failed = failed.concat(await revokeDiff(G, cfg, email, oldG, newG));
+      failed = failed.concat(await applyGrants(G, cfg, email, newG.filter(g => !had.has(g.kind + ':' + g.id + ':' + g.role))));
+    } else failed = failed.concat(await applyGrants(G, cfg, email, newG));
 
-    // agenda nova de terapeuta: quem é da administração precisa poder escrever nela
-    if (atende && (!existing || !existing.calId)) {
-      for (const s of everyone.filter(x => x.ativo && x.perfil !== 'terapeuta' && normEmail(x.email) !== normEmail(email))) {
-        failed = failed.concat(await applyGrants(G, cfg, s.email, [{ kind: 'cal', id: calId, role: 'writer' }]));
+    // agenda/evolução nova: o resto da equipe recebe o que o perfil dele pede
+    if (prov.made.length) {
+      for (const s of everyone.filter(x => x.ativo && normEmail(x.email) !== normEmail(email) && x.perfil !== 'terapeuta')) {
+        const gs = grantsFor(s, everyone, cfg).filter(g => prov.made.some(m => m.id === g.id));
+        failed = failed.concat(await applyGrants(G, cfg, s.email, gs));
       }
     }
     return { person, failed };
   }
 
   async function deactivateStaff(G, cfg, email, who) {
-    if (!isOwner(cfg, who)) throw new Error('Só a conta da clínica pode remover acessos. Entre com ela.');
-    if (isOwner(cfg, email)) throw new Error('A conta da clínica não pode ser desativada.');
     const staff = await listStaff(G, cfg);
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem remover acessos.');
+    if (isOwner(cfg, email)) throw new Error('A conta da clínica não pode ser desativada.');
+    if (normEmail(email) === normEmail(who)) throw new Error('Você não pode desativar o seu próprio acesso.');
     const p = staff.find(s => normEmail(s.email) === normEmail(email));
     if (!p) throw new Error('Pessoa não encontrada.');
-    const failed = await revokeAll(G, cfg, p.email, staff);
-    await G.updateValues(cfg.SHEET_ID, `Equipe!A${p._row}:G${p._row}`, [toRow(EQP_HEADERS, { email: p.email, nome: p.nome, perfil: p.perfil, especialidade: p.especialidade, atende: p.atende ? 'sim' : 'não', calendario_id: p.calId, ativo: 'não' })]);
+    const failed = await revokeDiff(G, cfg, p.email, grantsFor(p, staff, cfg), []);
+    await G.updateValues(cfg.SHEET_ID, `Equipe!A${p._row}:${EQP_COL}${p._row}`, [staffRow(Object.assign({}, p, { ativo: false }))]);
+    return { failed };
+  }
+
+  /* Reaplica tudo: cria o que falta e confere todos os compartilhamentos. */
+  async function syncAccess(G, cfg, who, onStep) {
+    const say = onStep || (() => {});
+    await ensureHeaders(G, cfg, 'Equipe', EQP_HEADERS);
+    let staff = await listStaff(G, cfg);
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem fazer isso.');
+    let failed = [];
+    for (const p of staff.filter(s => s.ativo && s.atende && (!s.calId || !s.evoId))) {
+      say('Preparando ' + p.nome);
+      const prov = await provision(G, cfg, p, who);
+      failed = failed.concat(prov.failed);
+      await G.updateValues(cfg.SHEET_ID, `Equipe!A${p._row}:${EQP_COL}${p._row}`, [staffRow(p)]);
+    }
+    for (const p of staff.filter(s => s.ativo && s.atende && s.calId)) { say('Atualizando diretório'); await ensureDirectory(G, cfg, p); }
+    for (const p of staff.filter(s => s.ativo && !isOwner(cfg, s.email))) {
+      say('Liberando acessos de ' + p.nome);
+      failed = failed.concat(await applyGrants(G, cfg, p.email, grantsFor(p, staff, cfg)));
+    }
     return { failed };
   }
 
@@ -339,8 +434,8 @@
     const say = onStep || (() => {});
     say('Criando a planilha de cadastros');
     const sh = await G.createSpreadsheet('LivreMente · Dados (não apagar)', ['Pacientes', 'Equipe']);
-    await G.updateValues(sh.spreadsheetId, 'Pacientes!A1:K1', [PAC_HEADERS]);
-    await G.updateValues(sh.spreadsheetId, 'Equipe!A1:G1', [EQP_HEADERS]);
+    await G.updateValues(sh.spreadsheetId, `Pacientes!A1:${PAC_COL}1`, [PAC_HEADERS]);
+    await G.updateValues(sh.spreadsheetId, `Equipe!A1:${EQP_COL}1`, [EQP_HEADERS]);
     const rooms = {};
     for (const r of ROOMS) {
       say('Criando a agenda: ' + r.label);
@@ -349,31 +444,48 @@
     say('Criando o diretório de terapeutas');
     const dir = await G.createCalendar('LivreMente · Diretório (não apagar)');
     say('Cadastrando a conta da clínica como administradora');
-    await G.appendValues(sh.spreadsheetId, 'Equipe!A:G', [toRow(EQP_HEADERS, { email: clinicEmail, nome: 'Conta da clínica', perfil: 'admin', especialidade: '', atende: 'não', calendario_id: '', ativo: 'sim' })]);
+    await G.appendValues(sh.spreadsheetId, `Equipe!A:${EQP_COL}`, [staffRow({ email: clinicEmail, nome: 'Conta da clínica', perfil: 'admin', especialidade: '', atende: false, calId: '', ativo: true })]);
     return { CLINIC_ACCOUNT: clinicEmail, SHEET_ID: sh.spreadsheetId, SHEET_URL: sh.spreadsheetUrl, ROOMS: rooms, DIRECTORY: dir.id };
   }
 
   /* ---------- pacientes ---------- */
+  function normPatient(p) {
+    if (!PAGAMENTO[p.pagamento]) p.pagamento = p.convenio ? 'plano' : 'particular';
+    return p;
+  }
   async function listPatients(G, cfg) {
-    const rows = await G.getValues(cfg.SHEET_ID, 'Pacientes!A2:K');
-    return rows.map((r, i) => toObj(PAC_HEADERS, r, i + 2)).filter(p => p.id);
+    const rows = await G.getValues(cfg.SHEET_ID, `Pacientes!A2:${PAC_COL}`);
+    return rows.map((r, i) => normPatient(toObj(PAC_HEADERS, r, i + 2))).filter(p => p.id).sort(byName);
   }
 
   async function savePatient(G, cfg, input, who) {
+    await ensureHeaders(G, cfg, 'Pacientes', PAC_HEADERS);
     const nome = String(input.nome || '').trim();
     if (nome.length < 2) throw new Error('Informe o nome do paciente.');
-    const now = new Date().toISOString();
+    const pagamento = input.pagamento;
+    if (!PAGAMENTO[pagamento]) throw new Error('Marque se é particular, plano de saúde ou pacote.');
+    const t = v => String(v || '').trim();
     const base = {
-      nome, nascimento: input.nascimento || '', responsavel: (input.responsavel || '').trim(),
-      telefone: (input.telefone || '').trim(), convenio: (input.convenio || '').trim(),
-      observacoes: (input.observacoes || '').trim(), ativo: input.ativo === false ? 'não' : 'sim'
+      nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
+      observacoes: t(input.observacoes), ativo: input.ativo === false ? 'não' : 'sim', pagamento,
+      convenio: '', carteirinha: '', validade_carteirinha: '', pacote_sessoes: '', pacote_inicio: ''
     };
+    if (pagamento === 'plano') {
+      if (!t(input.convenio)) throw new Error('Informe o nome do plano de saúde.');
+      Object.assign(base, { convenio: t(input.convenio), carteirinha: t(input.carteirinha), validade_carteirinha: input.validade_carteirinha || '' });
+    }
+    if (pagamento === 'pacote') {
+      const n = Number(input.pacote_sessoes);
+      if (!(n >= 1 && n <= 200)) throw new Error('Informe quantas sessões tem o pacote.');
+      Object.assign(base, { pacote_sessoes: String(n), pacote_inicio: input.pacote_inicio || today() });
+    }
+    const now = new Date().toISOString();
     if (!input.id) {
       const rec = Object.assign({ id: uuid(), criado_em: now, atualizado_em: now, criado_por: who }, base);
-      await G.appendValues(cfg.SHEET_ID, 'Pacientes!A:K', [toRow(PAC_HEADERS, rec)]);
+      await G.appendValues(cfg.SHEET_ID, `Pacientes!A:${PAC_COL}`, [toRow(PAC_HEADERS, rec)]);
       return rec;
     }
-    const range = `Pacientes!A${input._row}:K${input._row}`;
+    const range = `Pacientes!A${input._row}:${PAC_COL}${input._row}`;
     const cur = (await G.getValues(cfg.SHEET_ID, range))[0] || [];
     const curObj = toObj(PAC_HEADERS, cur);
     if (curObj.id !== input.id || curObj.atualizado_em !== input._version) {
@@ -384,8 +496,26 @@
     return rec;
   }
 
+  /* Pacote: quantas sessões já foram marcadas desde o início. */
+  async function packageUsage(G, cfg, patient) {
+    const from = toISO(patient.pacote_inicio || today(), '00:00');
+    const to = localISO(msOf(from) + 400 * DAY);
+    const now = Date.now();
+    let done = 0, booked = 0;
+    for (const r of ROOMS) {
+      const evs = await G.listEvents(cfg.ROOMS[r.key], from, to, { privateExtendedProperty: 'patientId=' + patient.id });
+      evs.forEach(e => { if (e.start && e.start.dateTime) { if (msOf(e.end.dateTime) <= now) done++; else booked++; } });
+    }
+    const total = Number(patient.pacote_sessoes) || 0;
+    return { total, done, booked, left: total - done - booked };
+  }
+
   /* ---------- agenda ---------- */
   const propsOf = e => (e.extendedProperties && e.extendedProperties.private) || {};
+  function therOf(p) {
+    if (p.ther) { try { return JSON.parse(p.ther).map(t => ({ email: t.e, nome: t.n, calId: t.c })); } catch (e) { /* formato antigo */ } }
+    return p.therCal ? [{ email: p.therapistEmail, nome: p.therapistName, calId: p.therCal }] : [];
+  }
 
   async function listDay(G, cfg, date) {
     const { min, max } = dayRange(date);
@@ -396,11 +526,13 @@
         if (!e.start || !e.start.dateTime) return;
         const p = propsOf(e);
         const base = { roomKey: r.key, start: e.start.dateTime, end: e.end.dateTime, eventId: e.id };
-        if (p.lm === '1') out.push(Object.assign(base, {
-          apptId: p.apptId, patientName: p.patientName, patientId: p.patientId, therapistName: p.therapistName,
-          therapistEmail: p.therapistEmail, therCal: p.therCal, seriesId: p.seriesId
-        }));
-        else out.push(Object.assign(base, { manual: true, title: e.summary || 'Ocupado' }));
+        if (p.lm === '1') {
+          const ther = therOf(p);
+          out.push(Object.assign(base, {
+            apptId: p.apptId, patientName: p.patientName, patientId: p.patientId, therapists: ther,
+            therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId, pagamento: p.pagamento || '', pagamentoInfo: p.pagInfo || ''
+          }));
+        } else out.push(Object.assign(base, { manual: true, title: e.summary || 'Ocupado' }));
       });
     }));
     out.sort((a, b) => msOf(a.start) - msOf(b.start));
@@ -419,6 +551,12 @@
     });
   }
 
+  function pagInfoOf(p) {
+    if (p.pagamento === 'plano') return p.convenio || '';
+    if (p.pagamento === 'pacote') return p.pacote_sessoes ? p.pacote_sessoes + ' sessões' : '';
+    return '';
+  }
+
   async function bookOne(G, cfg, o, slot, seriesId) {
     const room = ROOMS.find(r => r.key === o.roomKey);
     const roomCal = cfg.ROOMS[o.roomKey];
@@ -427,39 +565,46 @@
     const startISO = localISO(slot.s), endISO = localISO(slot.e);
     const when = { start: { dateTime: startISO, timeZone: TZ }, end: { dateTime: endISO, timeZone: TZ } };
     const created = [];
+    const names = o.therapists.map(t => t.nome);
+    const undo = async () => { for (const c of created.slice().reverse()) { try { await G.deleteEvent(c.cal, c.id); } catch (e) { /* segue */ } } };
 
     const roomEv = await G.insertEvent(roomCal, Object.assign({
-      id, summary: `${o.patient.nome} · ${o.therapist.nome}`,
+      id, summary: `${o.patient.nome} · ${names.join(' + ')}`,
       description: 'Criado pelo sistema LivreMente.', location: room.label, reminders: { useDefault: false },
       extendedProperties: { private: {
         lm: '1', apptId, seriesId, patientId: o.patient.id, patientName: o.patient.nome,
-        therapistEmail: o.therapist.email, therapistName: o.therapist.nome, therCal: o.therapist.calId, createdBy: o.createdBy
+        ther: JSON.stringify(o.therapists.map(t => ({ e: t.email, n: t.nome, c: t.calId }))),
+        pagamento: o.patient.pagamento || '', pagInfo: pagInfoOf(o.patient), createdBy: o.createdBy
       } }
     }, when));
     created.push({ cal: roomCal, id });
-    if (await lostRace(G, roomCal, roomEv, startISO, endISO)) {
-      await G.deleteEvent(roomCal, id);
-      return { ok: false, why: 'sala', slot };
-    }
+    if (await lostRace(G, roomCal, roomEv, startISO, endISO)) { await undo(); return { ok: false, why: 'sala', slot }; }
 
-    const therEv = await G.insertEvent(o.therapist.calId, Object.assign({
-      id, summary: patientLabel(o.patient.nome), description: 'Criado pelo sistema LivreMente.', location: room.label,
-      extendedProperties: { private: { lm: '1', apptId, seriesId, roomKey: o.roomKey } }
-    }, when));
-    created.push({ cal: o.therapist.calId, id });
-    if (await lostRace(G, o.therapist.calId, therEv, startISO, endISO)) {
-      await G.deleteEvent(o.therapist.calId, id);
-      await G.deleteEvent(roomCal, id);
-      return { ok: false, why: 'terapeuta', slot };
+    for (const t of o.therapists) {
+      const others = names.filter(n => n !== t.nome).join(', ');
+      const ev = await G.insertEvent(t.calId, Object.assign({
+        id, summary: patientLabel(o.patient.nome), description: 'Criado pelo sistema LivreMente.' + (others ? ' Atendimento junto com: ' + others + '.' : ''),
+        location: room.label,
+        extendedProperties: { private: { lm: '1', apptId, seriesId, roomKey: o.roomKey, patientId: o.patient.id, patientName: o.patient.nome,
+          nascimento: o.patient.nascimento || '', team: others } }
+      }, when));
+      created.push({ cal: t.calId, id });
+      if (await lostRace(G, t.calId, ev, startISO, endISO)) { await undo(); return { ok: false, why: t.nome, slot }; }
     }
     return { ok: true, apptId, created, slot };
   }
 
-  /* Marca uma sessão ou uma série semanal. Tudo ou nada. */
+  /* Marca uma sessão ou uma série semanal, com um ou mais profissionais. Tudo ou nada. */
   async function bookSeries(G, cfg, o) {
+    if (o.therapist && !o.therapists) o.therapists = [o.therapist];
     const dur = Number(o.duration), weeks = Number(o.weeks || 1);
     if (!o.patient || !o.patient.id) throw new Error('Escolha o paciente.');
-    if (!o.therapist || !o.therapist.calId) throw new Error('Escolha um terapeuta que tenha agenda.');
+    const ther = (o.therapists || []).filter(Boolean);
+    if (!ther.length) throw new Error('Escolha pelo menos um profissional.');
+    if (ther.some(t => !t.calId)) throw new Error('Um dos profissionais ainda não tem agenda. Use "Sincronizar acessos" em Equipe.');
+    if (new Set(ther.map(t => normEmail(t.email))).size !== ther.length) throw new Error('O mesmo profissional foi escolhido duas vezes.');
+    if (ther.length > 4) throw new Error('No máximo 4 profissionais por atendimento.');
+    o.therapists = ther;
     if (!cfg.ROOMS[o.roomKey]) throw new Error('Escolha a sala.');
     if (!(dur >= 10 && dur <= 240)) throw new Error('Duração inválida.');
     if (!(weeks >= 1 && weeks <= 12)) throw new Error('Repetição vai de 1 a 12 semanas.');
@@ -469,12 +614,15 @@
     for (let i = 0; i < weeks; i++) slots.push({ s: s0 + i * 7 * DAY, e: s0 + i * 7 * DAY + dur * 60000 });
 
     const roomCal = cfg.ROOMS[o.roomKey];
-    const fb = await G.freebusy([roomCal, o.therapist.calId], localISO(slots[0].s), localISO(slots[slots.length - 1].e));
+    const ids = [roomCal].concat(ther.map(t => t.calId));
+    const fb = await G.freebusy(ids, localISO(slots[0].s), localISO(slots[slots.length - 1].e));
     const conflicts = [];
     slots.forEach(sl => {
-      const hitRoom = fb[roomCal].some(b => overlaps(b.s, b.e, sl.s, sl.e));
-      const hitTher = fb[o.therapist.calId].some(b => overlaps(b.s, b.e, sl.s, sl.e));
-      if (hitRoom || hitTher) conflicts.push({ date: localParts(sl.s).date, time: localParts(sl.s).time, why: hitRoom && hitTher ? 'sala e terapeuta' : hitRoom ? 'sala' : 'terapeuta' });
+      const hit = b => overlaps(b.s, b.e, sl.s, sl.e);
+      const who = [];
+      if (fb[roomCal].some(hit)) who.push('sala');
+      ther.forEach(t => { if (fb[t.calId].some(hit)) who.push(t.nome); });
+      if (who.length) conflicts.push({ date: localParts(sl.s).date, time: localParts(sl.s).time, why: who.join(', ') + ' ocupado' + (who.length > 1 ? 's' : '') });
     });
     if (conflicts.length) return { ok: false, conflicts };
 
@@ -486,7 +634,7 @@
         const r = await bookOne(G, cfg, o, sl, seriesId);
         if (!r.ok) {
           await rollback();
-          return { ok: false, conflicts: [{ date: localParts(sl.s).date, time: localParts(sl.s).time, why: r.why + ' (alguém marcou ao mesmo tempo)' }] };
+          return { ok: false, conflicts: [{ date: localParts(sl.s).date, time: localParts(sl.s).time, why: r.why + ': alguém marcou ao mesmo tempo' }] };
         }
         done.push(r);
       }
@@ -496,13 +644,13 @@
 
   async function cancelAppointment(G, cfg, appt, wholeSeries) {
     const roomCal = cfg.ROOMS[appt.roomKey];
-    let targets = [{ eventId: appt.eventId, therCal: appt.therCal }];
+    let targets = [{ eventId: appt.eventId, cals: (appt.therapists || []).map(t => t.calId) }];
     if (wholeSeries && appt.seriesId) {
       const evs = await G.listEvents(roomCal, appt.start, localISO(msOf(appt.start) + 400 * DAY), { privateExtendedProperty: 'seriesId=' + appt.seriesId });
-      targets = evs.map(e => ({ eventId: e.id, therCal: propsOf(e).therCal }));
+      targets = evs.map(e => ({ eventId: e.id, cals: therOf(propsOf(e)).map(t => t.calId) }));
     }
     for (const t of targets) {
-      if (t.therCal) await G.deleteEvent(t.therCal, t.eventId);
+      for (const c of t.cals) if (c) await G.deleteEvent(c, t.eventId);
       await G.deleteEvent(roomCal, t.eventId);
     }
     return targets.length;
@@ -513,9 +661,114 @@
     const min = toISO(fromDate, '00:00');
     const max = localISO(msOf(min) + days * DAY);
     const evs = await G.listEvents(calId, min, max);
-    return evs.filter(e => e.start && e.start.dateTime).map(e => ({
-      start: e.start.dateTime, end: e.end.dateTime, title: e.summary || '', room: e.location || ''
-    }));
+    return evs.filter(e => e.start && e.start.dateTime).map(e => {
+      const p = propsOf(e);
+      return {
+        start: e.start.dateTime, end: e.end.dateTime, title: e.summary || '', room: e.location || '', eventId: e.id,
+        apptId: p.apptId || '', patientId: p.patientId || '', patientName: p.patientName || e.summary || '',
+        nascimento: p.nascimento || '', team: p.team || '', system: p.lm === '1'
+      };
+    });
+  }
+
+  /* ---------- evoluções (uma planilha por profissional, só ele e os administradores veem) ---------- */
+  async function listEvolutions(G, evoId) {
+    const rows = await G.getValues(evoId, `Evolucoes!A2:${EVO_COL}`);
+    return rows.map((r, i) => toObj(EVO_HEADERS, r, i + 2)).filter(e => e.id);
+  }
+
+  async function saveEvolution(G, evoId, input, who) {
+    const t = v => String(v || '').trim();
+    const now = new Date().toISOString();
+    if (input.tipo === 'complemento') {
+      if (!t(input.referente_a)) throw new Error('Complemento sem registro de origem.');
+      if (!t(input.evolucao)) throw new Error('Escreva o complemento.');
+      const rec = { id: uuid(), tipo: 'complemento', referente_a: input.referente_a, appt_id: input.appt_id || '', data_atendimento: input.data_atendimento || '',
+        paciente_id: input.paciente_id || '', paciente_nome: input.paciente_nome || '', evolucao: t(input.evolucao),
+        autor_email: who.email, autor_nome: who.nome || who.email, criado_em: now };
+      await G.appendValues(evoId, `Evolucoes!A:${EVO_COL}`, [toRow(EVO_HEADERS, rec)]);
+      return rec;
+    }
+    if (!t(input.paciente_nome)) throw new Error('Sessão sem paciente.');
+    const faltou = input.presenca === 'faltou';
+    if (!faltou) {
+      if (!t(input.intervencao)) throw new Error('Descreva a intervenção usada na sessão.');
+      if (!t(input.como_chegou)) throw new Error('Marque como a criança chegou.');
+      if (!t(input.como_saiu)) throw new Error('Marque como a criança saiu.');
+    }
+    if (input.appt_id) {
+      const all = await listEvolutions(G, evoId);
+      if (all.some(e => e.tipo === 'registro' && e.appt_id === input.appt_id)) throw new Error('Essa sessão já tem evolução. Use "Adicionar complemento".');
+    }
+    const rec = {
+      id: uuid(), tipo: 'registro', referente_a: '', appt_id: input.appt_id || '', data_atendimento: input.data_atendimento || '',
+      inicio: input.inicio || '', fim: input.fim || '', sala: input.sala || '', paciente_id: input.paciente_id || '', paciente_nome: t(input.paciente_nome),
+      nascimento: input.nascimento || '', presenca: faltou ? 'faltou' : 'compareceu',
+      intervencao: faltou ? '' : t(input.intervencao), como_chegou: faltou ? '' : t(input.como_chegou), como_saiu: faltou ? '' : t(input.como_saiu),
+      evolucao: t(input.evolucao), autor_email: who.email, autor_nome: who.nome || who.email, criado_em: now
+    };
+    await G.appendValues(evoId, `Evolucoes!A:${EVO_COL}`, [toRow(EVO_HEADERS, rec)]);
+    return rec;
+  }
+
+  /* Sessões que já aconteceram e ainda não têm evolução. Prazo: 23:59 do dia seguinte (padrão). */
+  async function pendingEvolutions(G, calId, evoId, opts) {
+    opts = opts || {};
+    const days = opts.days || 60, prazo = Number(opts.prazo || 1);   // 1 = até 23:59 do dia seguinte
+    const from = addDays(today(), -days);
+    const [ag, evs] = await Promise.all([therapistAgenda(G, calId, from, days + 1), listEvolutions(G, evoId)]);
+    const done = new Set(evs.filter(e => e.tipo === 'registro').map(e => e.appt_id));
+    const now = Date.now();
+    const pending = ag.filter(a => a.system && a.apptId && msOf(a.start) <= now && !done.has(a.apptId)).map(a => {
+      const limite = addDays(localParts(msOf(a.start)).date, prazo);
+      const fim = msOf(toISO(limite, '23:59'));
+      const atraso = now > fim ? Math.ceil((now - fim) / DAY) : 0;
+      return Object.assign(a, { prazo: limite, atrasada: atraso > 0, diasAtraso: atraso });
+    }).sort((a, b) => msOf(a.start) - msOf(b.start));
+    return { pending, evolutions: evs, atrasadas: pending.filter(p => p.atrasada).length };
+  }
+
+  /* ---------- dados da clínica (ficam no diretório: admins editam, terapeutas leem) ---------- */
+  const CLINIC_DEFAULT = {
+    nome: 'Espaço LivreMente Terapias', cnpj: '', endereco: 'Av. José Mariano Passos, 1408, casa 2, Centro, Belford Roxo/RJ, CEP 26130-570',
+    telefone: '(21) 96607-1242 · (21) 96867-4647', email: 'espacolivrementerapias@gmail.com', instagram: '@livrementeterapias', cidade: 'Belford Roxo'
+  };
+  async function getClinicInfo(G, cfg) {
+    try {
+      const found = (await G.searchEvents(cfg.DIRECTORY, 'lm-clinic')).filter(e => e.summary === 'lm-clinic');
+      if (found.length) return Object.assign({}, CLINIC_DEFAULT, JSON.parse(found[0].description || '{}'));
+    } catch (e) { /* sem acesso ao diretório: usa o padrão */ }
+    return Object.assign({}, CLINIC_DEFAULT);
+  }
+  async function saveClinicInfo(G, cfg, info, who, staff) {
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem alterar os dados da clínica.');
+    const keys = Object.keys(CLINIC_DEFAULT), clean = {};
+    keys.forEach(k => { clean[k] = String(info[k] || '').trim(); });
+    if (!clean.nome) throw new Error('Informe o nome da clínica.');
+    const found = (await G.searchEvents(cfg.DIRECTORY, 'lm-clinic')).filter(e => e.summary === 'lm-clinic');
+    for (const f of found) await G.deleteEvent(cfg.DIRECTORY, f.id);
+    await G.insertEvent(cfg.DIRECTORY, { summary: 'lm-clinic', description: JSON.stringify(clean), start: { date: '2000-01-01' }, end: { date: '2000-01-02' }, extendedProperties: { private: { lm: 'clinic' } } });
+    return clean;
+  }
+
+  /* ---------- anamnese (na mesma planilha das evoluções do profissional) ---------- */
+  async function saveAnamnese(G, evoId, input, who) {
+    if (!String(input.paciente_nome || '').trim()) throw new Error('Escolha o paciente.');
+    const dados = input.dados || {};
+    if (!String(dados.queixa || '').trim()) throw new Error('Preencha a queixa principal.');
+    const rec = { id: uuid(), tipo: 'anamnese', referente_a: '', data_atendimento: input.data || today(), paciente_id: input.paciente_id || '', paciente_nome: String(input.paciente_nome).trim(),
+      nascimento: input.nascimento || '', evolucao: JSON.stringify(dados), autor_email: who.email, autor_nome: who.nome || who.email, criado_em: new Date().toISOString() };
+    await G.appendValues(evoId, `Evolucoes!A:${EVO_COL}`, [toRow(EVO_HEADERS, rec)]);
+    return rec;
+  }
+  function anamneseData(rec) { try { return JSON.parse(rec.evolucao || '{}'); } catch (e) { return {}; } }
+
+  /* Pacientes que passaram (ou vão passar) pela agenda do profissional. */
+  async function professionalPatients(G, calId) {
+    const ag = await therapistAgenda(G, calId, addDays(today(), -365), 365 + 90);
+    const map = new Map();
+    ag.filter(a => a.system && a.patientId).forEach(a => { if (!map.has(a.patientId)) map.set(a.patientId, { id: a.patientId, nome: a.patientName, nascimento: a.nascimento }); else if (a.nascimento) map.get(a.patientId).nascimento = a.nascimento; });
+    return [...map.values()].sort(byName);
   }
 
   async function roomAvailability(G, cfg, date, open, close, minMinutes) {
@@ -532,10 +785,11 @@
   }
 
   const api = {
-    TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS,
-    uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps,
-    patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, saveStaff, deactivateStaff, setupClinic,
-    listPatients, savePatient, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability
+    TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
+    uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
+    patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
+    listPatients, savePatient, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT
   };
   root.LM = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
