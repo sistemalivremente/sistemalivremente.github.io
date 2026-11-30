@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.1';
+var VERSAO = '1.2';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -75,6 +75,7 @@ function doGet(e) {
   if (q.a === 'aviso') { try { avisoCancelamento_(String(q.ids || '')); } catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); } return json_({ ok: true }); }
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
   if (q.a === 'info') return json_(infoSessao_(q.t));
+  if (q.a === 'anam_info') return json_(infoAnam_(q.t));
   if (q.a === 'resp') return json_(responder(q.t, q.r, q.obs));
   if (q.t) return paginaSessao_(q.t, q.r);
   return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
@@ -156,6 +157,130 @@ function avisoCancelamento_(ids) {
   } finally { lock.releaseLock(); }
 }
 
+/* ---------------------------------------------------------------- anamnese pelo link */
+
+var ANAM_DIAS = 15;
+/* Respostas da ficha (vêm por POST da página a.html do site). */
+function doPost(e) {
+  var corpo = {};
+  try { corpo = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente enviar de novo.' }); }
+  if (corpo.a === 'anam') {
+    try { return json_(salvarAnam_(corpo.t, corpo.dados)); }
+    catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente enviar de novo em instantes. Se continuar, fale com a clínica.' }); }
+  }
+  return json_({ ok: false, titulo: 'Ação inválida', msg: '' });
+}
+
+function pacientesAba_() { return SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes'); }
+function linhaPaciente_(id) {
+  var v = pacientesAba_().getDataRange().getDisplayValues(), cab = v[0] || [];
+  for (var i = 1; i < v.length; i++) {
+    var o = {}; cab.forEach(function (k, j) { o[k] = v[i][j]; });
+    if (o.id === id) return { linha: i + 1, cab: cab, p: o };
+  }
+  return null;
+}
+function gravaPaciente_(lp, campos) {
+  var aba = pacientesAba_();
+  // como texto: o Google não pode transformar a data em outro formato
+  Object.keys(campos).forEach(function (k) { var c = lp.cab.indexOf(k); if (c >= 0) aba.getRange(lp.linha, c + 1).setNumberFormat('@').setValue(campos[k]); });
+}
+function linkAnam_(id, ms) {
+  var base = 'a.' + id + '.' + ms;
+  var m = (CONFIG.URL.match(/\/macros\/s\/([\w-]+)\/exec/) || [])[1] || '';
+  return CONFIG.SITE + '/a.html?m=' + m + '&t=' + encodeURIComponent(base + '.' + assina_(base));
+}
+function abrirAnam_(token) {
+  var partes = String(token || '').split('.');
+  var erro = { ok: false, titulo: 'Link inválido', msg: 'Esse link não é válido. Peça um novo link para a clínica.' };
+  if (partes.length !== 4 || partes[0] !== 'a' || !prop_('SEGREDO')) return erro;
+  if (assina_(partes.slice(0, 3).join('.')) !== partes[3]) return erro;
+  var lp = linhaPaciente_(partes[1]);
+  if (!lp) return erro;
+  var ms = Number(partes[2]);
+  if (Date.parse(lp.p.anam_pedido || '') !== ms) return { ok: false, titulo: 'Esse link foi trocado', msg: 'A clínica mandou um link mais novo. Use o do e-mail ou mensagem mais recente.' };
+  var resp = Date.parse(lp.p.anam_respondida || '');
+  if (!isNaN(resp) && resp >= ms) return { ok: false, titulo: 'Ficha já enviada', msg: 'Recebemos as respostas. Obrigado! Se quiser mudar alguma coisa, fale com a clínica.' };
+  if (Date.now() - ms > ANAM_DIAS * DIA) return { ok: false, titulo: 'Link vencido', msg: 'Esse link venceu. Peça um novo para a clínica.' };
+  return { ok: true, lp: lp, ms: ms };
+}
+function infoAnam_(token) {
+  var a = abrirAnam_(token);
+  if (!a.ok) return { ok: false, titulo: a.titulo, msg: a.msg };
+  var c = clinica_();
+  return { ok: true, paciente: { nome: a.lp.p.nome, nascimento: a.lp.p.nascimento || '' }, clinica: { nome: c.nome, telefone: c.telefone || '', instagram: c.instagram || '' } };
+}
+function limpaDados_(d) {
+  var out = {}, n = 0;
+  if (!d || typeof d !== 'object') return out;
+  Object.keys(d).slice(0, 120).forEach(function (k) {
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(k) || k === 'origem' || k === 'encaminhado_por') return;
+    var v = d[k];
+    if (k === 'marcos' && Array.isArray(v)) { out.marcos = v.slice(0, 20).map(function (m) { return { idade: String((m && m.idade) || '').slice(0, 60), obs: String((m && m.obs) || '').slice(0, 300) }; }); return; }
+    if (Array.isArray(v)) { out[k] = v.slice(0, 20).map(function (x) { return String(x).slice(0, 80); }); return; }
+    out[k] = String(v == null ? '' : v).slice(0, 4000);
+    n += out[k].length;
+  });
+  return out;
+}
+function salvarAnam_(token, dados) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, titulo: 'Sistema ocupado', msg: 'Tente enviar de novo em alguns segundos.' };
+  try {
+    var a = abrirAnam_(token);
+    if (!a.ok) return a;
+    var d = limpaDados_(dados);
+    if (!String(d.queixa || '').trim()) return { ok: false, titulo: 'Falta uma resposta', msg: 'Conte o que trouxe vocês até a clínica (pergunta 2).' };
+    var c = clinica_();
+    if (!c.anamId) return { ok: false, titulo: 'Ainda não deu', msg: 'A clínica ainda está terminando de ativar essa ficha. Tente de novo mais tarde.' };
+    var agora = new Date().toISOString();
+    var sh = SpreadsheetApp.openById(c.anamId).getSheetByName('Anamneses');
+    var linha = [Utilities.getUuid(), a.lp.p.id, a.lp.p.nome, a.lp.p.nascimento || '', a.lp.p.anam_pedido, agora, JSON.stringify(d), '[]'];
+    sh.getRange(sh.getLastRow() + 1, 1, 1, linha.length).setNumberFormat('@').setValues([linha]);
+    gravaPaciente_(a.lp, { anam_respondida: agora });
+    var ctx = contexto_();
+    var aviso = valido_(ctx.clinica.email) ? ctx.clinica.email : Session.getEffectiveUser().getEmail();
+    if (MailApp.getRemainingDailyQuota() > 1) {
+      enviar_(ctx, [aviso], 'Anamnese respondida: ' + a.lp.p.nome, moldura_(ctx, 'Anamnese respondida',
+        '<p style="margin:0 0 14px">O responsável por <b>' + esc_(a.lp.p.nome) + '</b> preencheu a ficha de anamnese pelo link.</p>' +
+        '<p style="margin:0;color:' + COR.cinza + ';font-size:13px">Por segurança, as respostas não vêm neste e-mail. Abra o sistema em <b>Pacientes</b>, no cadastro dele, para ler e encaminhar aos profissionais.</p>', true), true);
+    }
+    return { ok: true, titulo: 'Ficha enviada!', msg: 'Muito obrigado. As respostas chegaram para a equipe do ' + c.nome + '.' };
+  } finally { lock.releaseLock(); }
+}
+/* Pedidos de anamnese feitos no sistema: gera o link e manda por e-mail (se tiver aceite). */
+function anamneses_(ctx) {
+  var aba = pacientesAba_(), v = aba.getDataRange().getDisplayValues(), cab = v[0] || [];
+  if (cab.indexOf('anam_pedido') < 0) return;
+  var agora = Date.now();
+  for (var i = 1; i < v.length; i++) {
+    var p = {}; cab.forEach(function (k, j) { p[k] = v[i][j]; });
+    var ms = Date.parse(p.anam_pedido || '');
+    if (!p.id || isNaN(ms) || agora - ms > ANAM_DIAS * DIA) continue;
+    var resp = Date.parse(p.anam_respondida || '');
+    if (!isNaN(resp) && resp >= ms) continue;
+    var link = linkAnam_(p.id, ms);
+    if (p.anam_link === link) continue;
+    var lp = { linha: i + 1, cab: cab, p: p };
+    var para = destinatarios_(p);
+    if (para.length && MailApp.getRemainingDailyQuota() >= para.length) {
+      enviar_(ctx, para, 'Ficha de anamnese · ' + ctx.clinica.nome, emailAnam_(ctx, p, link));
+      gravaPaciente_(lp, { anam_link: link, anam_enviado: new Date().toISOString() });
+    } else {
+      gravaPaciente_(lp, { anam_link: link, anam_enviado: 'sem-email ' + new Date().toISOString() });
+    }
+  }
+}
+function emailAnam_(ctx, p, link) {
+  var nome = p.nome || 'a criança';
+  var h = '<p style="margin:0 0 14px">' + ola_(p) + '</p>';
+  h += '<p style="margin:0 0 14px">Pra gente conhecer melhor <b>' + esc_(nome) + '</b> antes do atendimento, pedimos que você preencha a ficha de anamnese. Leva uns 15 minutos e dá pra fazer pelo celular.</p>';
+  h += '<p style="margin:0 0 18px">As respostas vão só para a equipe da clínica e ajudam os profissionais a se prepararem.</p>';
+  h += '<p style="margin:0 0 16px"><a href="' + esc_(link) + '" style="display:inline-block;background:' + COR.verde + ';color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:13px 20px;border-radius:8px">Preencher a ficha</a></p>';
+  h += '<p style="margin:0;color:' + COR.cinza + ';font-size:13px">O link vale por ' + ANAM_DIAS + ' dias e só pode ser enviado uma vez. Qualquer dúvida, é só responder este e-mail.</p>';
+  return moldura_(ctx, 'Ficha de anamnese', h);
+}
+
 /* ---------------------------------------------------------------- rotina (a cada 10 min) */
 
 function processar(serieOk) {
@@ -166,6 +291,7 @@ function processar(serieOk) {
     var ctx = contexto_();
     agendamentos_(ctx, typeof serieOk === 'string' ? serieOk : '');
     lembretes_(ctx);
+    anamneses_(ctx);
     prop_('ULTIMO', new Date().toISOString());
     prop_('ERRO', ctx.erro || '');
   } catch (err) {

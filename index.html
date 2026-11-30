@@ -63,6 +63,7 @@ label .req{color:var(--red)}
 .seg label:has(input:checked){border-color:var(--navy);background:var(--blue-soft);box-shadow:inset 0 0 0 1px var(--navy)}
 .fs{border:1px solid var(--line);border-radius:12px;padding:14px 14px 2px;margin:0 0 14px}
 .fs legend{font-weight:700;font-size:.82rem;color:var(--navy);padding:0 6px;text-transform:uppercase;letter-spacing:.05em}
+.checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:2px 14px}.checks .check{margin:0;min-height:36px}
 
 /* ---------- etiquetas, avisos ---------- */
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:99px;font-size:.72rem;font-weight:700;background:var(--blue-soft);color:var(--blue);white-space:nowrap;line-height:1.6}
@@ -294,11 +295,12 @@ pre.cfg{background:var(--navy-2);color:#e7eef8;padding:14px;border-radius:12px;o
 <body>
 <div id="root"></div>
 <div id="toast" class="toast hidden"></div>
-<script>window.LM_VERSAO = { numero: '1.7', data: '29/11/2026' };</script>
-<script src="config.js?v=1.7"></script>
-<script src="core.js?v=1.7"></script>
-<script src="docs.js?v=1.7"></script>
-<script src="app.js?v=1.7"></script>
+<script>window.LM_VERSAO = { numero: '1.9', data: '30/11/2026' };</script>
+<script src="config.js?v=1.9"></script>
+<script src="core.js?v=1.9"></script>
+<script src="anam-form.js?v=1.9"></script>
+<script src="docs.js?v=1.9"></script>
+<script src="app.js?v=1.9"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>

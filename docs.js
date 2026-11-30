@@ -18,22 +18,7 @@
   }
 
   /* ---------- ficha de anamnese (mesma da documentação da clínica) ---------- */
-  const ANAM = [
-    { t: '1. Identificação', f: [['informante', 'Quem respondeu (nome e parentesco)'], ['escola', 'Escola, série e turno'], ['mae', 'Mãe: nome, idade, profissão'], ['pai', 'Pai: nome, idade, profissão'], ['mora_com', 'Quem mora com a criança'], ['responsavel', 'Responsável pelo atendimento e telefone'], ['indicacao', 'Quem indicou a clínica']] },
-    { t: '2. Queixa principal', f: [['queixa', 'O que trouxe vocês até aqui? Desde quando? Quem percebeu primeiro (família, escola, médico)?', 'long', true]] },
-    { t: '3. Diagnósticos e laudos', f: [['diagnosticos', 'Tem algum diagnóstico (TEA, TDAH, atraso de fala, outro)? Quem deu e quando?', 'long'], ['laudo', 'Laudo', 'opt', ['Trouxe laudo', 'Vai trazer', 'Não tem']]] },
-    { t: '4. Gestação e parto', f: [['gravidez_planejada', 'Gravidez planejada?', 'opt', ['Sim', 'Não']], ['intercorrencias', 'Intercorrências na gestação (sangramento, pressão alta, diabetes, infecções, uso de medicação)', 'long'], ['parto', 'Parto', 'opt', ['Normal', 'Cesárea']], ['semanas', 'Semanas de gestação'], ['peso', 'Peso ao nascer'], ['uti', 'Precisou de UTI neonatal?', 'opt', ['Sim', 'Não']], ['uti_tempo', 'Quanto tempo na UTI']] },
-    { t: '5. Desenvolvimento', marcos: ['Sustentou a cabeça', 'Sentou sem apoio', 'Engatinhou', 'Andou', 'Falou as primeiras palavras', 'Juntou duas palavras', 'Tirou a fralda de dia', 'Tirou a fralda à noite'],
-      f: [['regressao', 'Houve perda de alguma habilidade que já tinha (parou de falar, de olhar, de brincar)?', 'opt', ['Sim', 'Não']], ['regressao_quando', 'Quando']] },
-    { t: '6. Saúde', f: [['medicacoes', 'Medicações em uso e dose'], ['alergias', 'Alergias'], ['internacoes', 'Internações ou cirurgias'], ['convulsoes', 'Convulsões', 'opt', ['Sim', 'Não']], ['audicao', 'Exame de audição', 'opt', ['Normal', 'Alterado', 'Nunca fez']], ['visao', 'Exame de visão', 'opt', ['Normal', 'Alterado', 'Nunca fez']], ['medicos', 'Médicos que acompanham']] },
-    { t: '7. Sono', f: [['sono', 'Horário que dorme e acorda. Dorme sozinho(a)? Acorda à noite, ronca, tem pesadelos?', 'long']] },
-    { t: '8. Alimentação', f: [['alimentacao', 'Come sozinho(a)? Aceita variedade de alimentos ou é muito seletivo(a)? Engasga com frequência? Usa mamadeira ou chupeta?', 'long']] },
-    { t: '9. Comportamento e socialização', f: [['comportamento', 'Como brinca? Brinca com outras crianças? Olha nos olhos quando chamado(a)? Tem crises de choro ou raiva? O que acalma? Movimentos repetitivos ou interesses muito fixos?', 'long']] },
-    { t: '10. Escola', f: [['escola_relato', 'Como é a adaptação? Tem mediador(a)? O que a escola relata?', 'long']] },
-    { t: '11. Família e rotina', f: [['familia', 'Como é um dia comum? Mudanças recentes (separação, mudança de casa, nascimento de irmão, luto)? Histórico na família de autismo, TDAH, dificuldade de fala ou aprendizagem?', 'long']] },
-    { t: '12. Atendimentos anteriores', f: [['anteriores', 'Já fez ou faz terapia? Qual, onde, por quanto tempo, e por que parou?', 'long']] },
-    { t: '13. Expectativas', f: [['expectativas', 'O que vocês esperam do atendimento?', 'long']] }
-  ];
+  const ANAM = window.LM_ANAM.ANAM, DIA = window.LM_ANAM.DIA, valor = window.LM_ANAM.valor;
   const AREAS = {
     psicologia: ['Psicologia', 'Como a criança lida com frustração e com o "não"? Como são os limites em casa e quem os coloca? Medos, ansiedade ou tristeza frequentes? Relação com irmãos e colegas? Uso de telas: quanto tempo por dia e em que horários?'],
     fono: ['Fonoaudiologia', 'Como a criança se comunica hoje (palavras, frases, gestos, apontar, levar o adulto pela mão)? Entende ordens simples? Troca ou omite sons? Gagueja? Repete falas (ecolalia)? Respira pela boca? Teve muitas otites? Mastiga bem alimentos sólidos?'],
@@ -164,9 +149,12 @@
     const d = blank ? {} : LM.anamneseData(rec);
     let h = blank
       ? patientBox([['Nome da criança', '<div class="blank" style="width:150pt"></div>', true], ['Data de nascimento / idade', '<div class="blank" style="width:110pt"></div>', true], ['Data', '..../..../........', true]])
-      : patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Data da anamnese', br(rec.data_atendimento)], ['Profissional', prof.nome], ['Área', d.area ? (AREAS[d.area] || [d.area])[0] : (prof.especialidade || '')]]);
+      : d.origem === window.LM_ANAM.ORIGEM_RESP
+        ? patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Respondida em', br(rec.data_atendimento)], ['Preenchida por', 'Responsável, pelo link da clínica'], ['Encaminhada para', prof.nome]])
+        : patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Data da anamnese', br(rec.data_atendimento)], ['Profissional', prof.nome], ['Área', d.area ? (AREAS[d.area] || [d.area])[0] : (prof.especialidade || '')]]);
     h += '<h2>Parte geral</h2>';
-    ANAM.forEach(sec => {
+    const secs = !blank && Object.keys(d).some(k => k.startsWith('dia_') && valor(d[k])) ? ANAM.concat([DIA]) : ANAM;
+    secs.forEach(sec => {
       h += `<h3>${esc(sec.t)}</h3>`;
       if (sec.marcos) {
         h += '<table class="mt"><tr><th>Marco</th><th style="width:22%">Idade</th><th>Observação</th></tr>' + sec.marcos.map((m, i) => {
@@ -175,7 +163,9 @@
         }).join('') + '</table>';
       }
       sec.f.forEach(([k, label, type, o]) => {
-        if (type === 'opt') {
+        if (type === 'multi') {
+          h += `<div class="qa"><span class="q">${esc(label)}</span> ${blank ? o.map(x => '( ) ' + esc(x)).join('&nbsp;&nbsp; ') : (valor(d[k]) ? esc(valor(d[k])) : '<span style="color:#8a96a6">Não informado</span>')}</div>`;
+        } else if (type === 'opt') {
           h += `<div class="qa"><span class="q">${esc(label)}</span> ${blank ? o.map(x => '( ) ' + esc(x)).join('&nbsp;&nbsp; ') : (d[k] ? esc(d[k]) : '<span style="color:#8a96a6">Não informado</span>')}</div>`;
         } else h += qa(label, d[k], blank);
       });
@@ -186,6 +176,9 @@
       const ar = AREAS[d.area] || [d.area || 'Área', ''];
       h += `<h2>Módulo: ${esc(ar[0])}</h2>${ar[1] ? `<p style="font-style:italic;color:#5d6a7b;font-size:9pt;margin:0 0 6pt">${esc(ar[1])}</p>` : ''}${qa('Respostas', d.modulo)}`;
     }
+    if (!blank && d.origem === window.LM_ANAM.ORIGEM_RESP) {
+      return { title: 'Anamnese preenchida pelo responsável', file: `Anamnese_responsavel_${slug(rec.paciente_nome)}_${rec.data_atendimento}`, body: h, prof: null, clinic, responsavel: false, blank: false, noSign: true };
+    }
     if (!blank && d.obs_prof) h += '<h2>Observações do profissional</h2>' + qa('', d.obs_prof).replace('<div class="q"></div>', '');
     return { title: 'Ficha de anamnese infantojuvenil', file: blank ? 'Ficha_Anamnese_em_branco' : `Anamnese_${slug(rec.paciente_nome)}_${rec.data_atendimento}`, body: h, prof: blank ? null : prof, clinic, responsavel: true, blank };
   }
@@ -193,7 +186,7 @@
 
   function page(doc, logoSrc, mode) {
     const content = header(doc.clinic, logoSrc) + `<h1>${esc(doc.title)}</h1>` + doc.body +
-      signature(doc.prof, doc.clinic, { responsavel: doc.responsavel, blank: doc.blank }) + footer();
+      (doc.noSign ? '' : signature(doc.prof, doc.clinic, { responsavel: doc.responsavel, blank: doc.blank })) + footer();
     if (mode === 'word') {
       return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
         <head><meta charset="utf-8"><title>${esc(doc.title)}</title>
@@ -392,5 +385,5 @@
   }
   function output(doc, fmt) { return fmt === 'word' ? downloadWord(doc) : openPrint(doc); }
 
-  window.LMDocs = { ANAM, AREAS, areaFor, evolutionDoc, reportDoc, anamneseDoc, output, page, age };
+  window.LMDocs = { ANAM, DIA, AREAS, areaFor, evolutionDoc, reportDoc, anamneseDoc, output, page, age };
 })();

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Ficha de anamnese · Espaço LivreMente</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#172233}
+.top{background:#14284b;color:#fff;padding:18px 20px}.top .in{max-width:680px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.top img{width:46px;height:46px;border-radius:50%;background:#fff}.top b{font:700 18px Georgia,serif;display:block}.top span{color:#b9c6dc;font-size:13px}
+main{max-width:680px;margin:0 auto;padding:18px 14px 60px}.card{background:#fff;border:1px solid #e1e7ee;border-radius:14px;padding:20px;margin-bottom:14px}
+h2{font:700 17px Georgia,serif;color:#14284b;margin:0 0 12px}.intro p{margin:0 0 8px;color:#3d4a5c}.intro b{color:#14284b}
+.q{margin:0 0 16px}.q>label,.q>.lb{display:block;font-weight:600;font-size:15px;margin-bottom:6px;color:#14284b}.req{color:#b3261e}
+input[type=text],textarea{width:100%;border:1px solid #cdd7e2;border-radius:8px;padding:10px 12px;font:inherit;background:#fff}
+textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px solid #2453a6;outline-offset:0;border-color:#2453a6}
+.ops{display:flex;flex-wrap:wrap;gap:8px}.ops label{display:flex;align-items:center;gap:8px;border:1px solid #cdd7e2;border-radius:999px;padding:8px 14px;font-size:15px;cursor:pointer;background:#fff}
+.ops input{margin:0;width:18px;height:18px;accent-color:#14284b}.ops label:has(input:checked){background:#e8eef8;border-color:#2453a6}
+.marco{display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #eef2f6}.marco:last-child{border:0}.marco span{font-size:15px}
+.marco .obs{grid-column:1/-1}
+.go{width:100%;border:0;border-radius:10px;padding:15px;font-weight:700;font-size:17px;font-family:inherit;color:#fff;background:#1f7a4d;cursor:pointer}.go:disabled{opacity:.6}
+.done b{display:block;font-size:20px;color:#14284b;margin-bottom:6px}.done.ok b{color:#1f7a4d}.done p{margin:0;color:#5f6d80}.err{color:#b3261e;font-weight:600}
+.hint{font-size:13px;color:#5f6d80;margin:4px 0 0}.save{font-size:13px;color:#5f6d80;text-align:center;margin-top:10px}
+.foot{text-align:center;color:#8a96a6;font-size:12px;margin-top:18px}
+</style></head><body>
+<div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b id="cn">Espaço LivreMente Terapias</b><span>Ficha de anamnese</span></div></div></div>
+<main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
+<script src="anam-form.js?v=1.9"></script>
+<script>
+(function () {
+  var Q = new URLSearchParams(location.search), M = Q.get('m') || '', T = Q.get('t') || '';
+  var BASE = /^[\w-]+$/.test(M) ? 'https://script.google.com/macros/s/' + M + '/exec' : '';
+  var F = window.LM_ANAM, m = document.getElementById('m'), KEY = 'lm-anam-' + T.slice(-24);
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function msg(t, p, ok) { m.innerHTML = '<div class="card"><div class="done ' + (ok ? 'ok' : '') + '"><b>' + esc(t) + '</b><p>' + esc(p) + '</p></div></div>'; window.scrollTo(0, 0); }
+  if (!BASE || !T) { msg('Link incompleto', 'Use o link do e-mail ou da mensagem mais recente da clínica.'); return; }
+  function campo(f) {
+    var k = f[0], label = f[1], tipo = f[2], o = f[3], req = k === 'queixa' ? ' <span class="req">*</span>' : '';
+    if (tipo === 'opt' || tipo === 'multi') {
+      return '<div class="q"><span class="lb">' + esc(label) + '</span><div class="ops">' + o.map(function (x) {
+        return '<label><input type="' + (tipo === 'opt' ? 'radio' : 'checkbox') + '" name="' + k + '" value="' + esc(x) + '"> ' + esc(x) + '</label>';
+      }).join('') + '</div>' + (tipo === 'multi' ? '<p class="hint">Pode marcar mais de uma.</p>' : '') + '</div>';
+    }
+    if (tipo === 'long') return '<div class="q"><label for="f_' + k + '">' + esc(label) + req + '</label><textarea id="f_' + k + '" name="' + k + '"></textarea></div>';
+    return '<div class="q"><label for="f_' + k + '">' + esc(label) + '</label><input type="text" id="f_' + k + '" name="' + k + '" autocomplete="off"></div>';
+  }
+  function secao(sec) {
+    var h = '<div class="card"><h2>' + esc(sec.t) + '</h2>';
+    if (sec.marcos) {
+      h += '<p class="hint" style="margin:0 0 6px">Com que idade a criança... (se não lembrar, deixe em branco)</p>' + sec.marcos.map(function (x, i) {
+        return '<div class="marco"><span>' + esc(x) + '</span><input type="text" name="m_' + i + '_idade" placeholder="ex.: 1 ano"></div>';
+      }).join('');
+      h += '<div style="height:12px"></div>';
+    }
+    return h + sec.f.map(campo).join('') + '</div>';
+  }
+  function coleta(form) {
+    var d = { marcos: [] }, fd = new FormData(form);
+    F.ANAM.concat([F.DIA]).forEach(function (sec) {
+      sec.f.forEach(function (f) { d[f[0]] = f[2] === 'multi' ? fd.getAll(f[0]) : String(fd.get(f[0]) || '').trim(); });
+      (sec.marcos || []).forEach(function (x, i) { d.marcos.push({ idade: String(fd.get('m_' + i + '_idade') || '').trim(), obs: '' }); });
+    });
+    return d;
+  }
+  function guarda(form) { try { localStorage.setItem(KEY, JSON.stringify(coleta(form))); } catch (e) { /* sem armazenamento: segue */ } }
+  function restaura(form) {
+    var d; try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { d = null; }
+    if (!d) return;
+    Object.keys(d).forEach(function (k) {
+      if (k === 'marcos') { (d.marcos || []).forEach(function (r, i) { var el = form.elements['m_' + i + '_idade']; if (el) el.value = r.idade || ''; }); return; }
+      var v = d[k], els = form.querySelectorAll('[name="' + k + '"]');
+      [].forEach.call(els, function (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = Array.isArray(v) ? v.indexOf(el.value) >= 0 : el.value === v; else el.value = v || ''; });
+    });
+  }
+  fetch(BASE + '?a=anam_info&t=' + encodeURIComponent(T), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
+    document.getElementById('cn').textContent = d.clinica.nome;
+    var pn = d.paciente.nome.split(' ')[0];
+    var h = '<div class="card intro"><p>Olá! Esta é a ficha de anamnese de <b>' + esc(d.paciente.nome) + '</b>.</p><p>Ela ajuda a equipe a conhecer ' + esc(pn) + ' antes do atendimento. Responda do seu jeito, sem pressa. Se não souber alguma coisa, pode deixar em branco.</p><p class="hint">Suas respostas ficam salvas neste aparelho enquanto você preenche. Só vão para a clínica quando você tocar em <b>Enviar</b> no final.</p></div>';
+    h += '<form id="ff" novalidate>' + F.ANAM.concat([F.DIA]).map(secao).join('') +
+      '<div class="card"><button type="submit" class="go" id="go">Enviar ficha</button><div id="res"></div><p class="save">Depois de enviar, não dá pra mudar pelo link. Se precisar, fale com a clínica.</p></div></form>' +
+      '<div class="foot">' + esc([d.clinica.telefone, d.clinica.instagram].filter(String).join(' · ')) + '</div>';
+    m.innerHTML = h;
+    var form = document.getElementById('ff');
+    restaura(form);
+    form.addEventListener('input', function () { guarda(form); });
+    form.addEventListener('change', function () { guarda(form); });
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var dados = coleta(form), res = document.getElementById('res'), g = document.getElementById('go');
+      if (!dados.queixa) { res.innerHTML = '<p class="err">Falta a pergunta 2: conte o que trouxe vocês até a clínica.</p>'; var q = document.getElementById('f_queixa'); q.focus(); q.scrollIntoView({ block: 'center' }); return; }
+      g.disabled = true; g.textContent = 'Enviando...'; res.innerHTML = '';
+      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'anam', t: T, dados: dados }) })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (r.ok) { try { localStorage.removeItem(KEY); } catch (e) { /* */ } msg(r.titulo, r.msg, true); return; }
+          if (/já enviada|vencido|trocado|inválido/i.test(r.titulo || '')) { msg(r.titulo, r.msg); return; }
+          g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não deu certo. Tente de novo.') + '</p>';
+        }).catch(function () { g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">Não deu certo agora. Suas respostas continuam aqui. Tente de novo em instantes.</p>'; });
+    });
+  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); });
+})();
+</script></body></html>

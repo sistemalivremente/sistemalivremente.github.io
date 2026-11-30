@@ -58,7 +58,8 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     left: '<path d="M15 5l-7 7 7 7"/>', right: '<path d="M9 5l7 7-7 7"/>',
     sync: '<path d="M20 11a8 8 0 0 0-14.6-4.5L4 8M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5L20 16M20 20v-4h-4"/>',
-    x: '<path d="M6 6l12 12M18 6L6 18"/>'
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    financeiro: '<rect x="2.5" y="6" width="19" height="13" rx="2"/><circle cx="12" cy="12.5" r="2.6"/><path d="M6 9.5h.01M18 15.5h.01"/>'
   };
   const ic = k => `<svg class="i" viewBox="0 0 24 24">${ICON[k] || ''}</svg>`;
 
@@ -146,7 +147,7 @@
     if (S.role.mode === 'staff') {
       const n = [['agenda', 'Agenda'], ['confirmacoes', 'Confirmações'], ['pacientes', 'Pacientes']];
       if (isAdmin() || (S.role.person && S.role.person.atende)) n.push(['evolucoes', 'Evoluções']);
-      if (isAdmin() || S.role.perfil === 'gerente') n.push(['equipe', 'Equipe']);
+      if (isAdmin() || S.role.perfil === 'gerente') n.push(['financeiro', 'Financeiro'], ['equipe', 'Equipe']);
       return n;
     }
     if (S.role.mode === 'terapeuta') return [['minha', 'Minha agenda'], ['evolucoes', 'Evoluções'], ['salas', 'Salas livres']];
@@ -199,7 +200,7 @@
     if (S.role && S.role.mode !== 'setup' && !ok.includes(view)) view = (navItems()[0] || ['agenda'])[0];
     S.view = view;
     shell('<div class="loading"><span class="spin"></span>Carregando...</div>');
-    const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes, confirmacoes: viewConfirmacoes }[view];
+    const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes, confirmacoes: viewConfirmacoes, financeiro: viewFinanceiro }[view];
     Promise.resolve(run()).catch(fail);
   }
 
@@ -344,7 +345,8 @@
   }
 
   const evCls = a => (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' off' : '';
-  const evMark = a => a.conf === 'confirmada' ? ' <span class="mk ok" aria-label="confirmada">✓</span>' : a.conf === 'reagendar' ? ' <span class="mk re">reagendar</span>' : (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' <span class="mk no">' + (a.conf === 'cancelou' ? 'cancelou' : 'não vem') + '</span>' : '';
+  const evMark = a => (a.pago ? ' <span class="mk ok" aria-label="pago">R$</span>' : '') + evMark0(a);
+  const evMark0 = a => a.conf === 'confirmada' ? ' <span class="mk ok" aria-label="confirmada">✓</span>' : a.conf === 'reagendar' ? ' <span class="mk re">reagendar</span>' : (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' <span class="mk no">' + (a.conf === 'cancelou' ? 'cancelou' : 'não vem') + '</span>' : '';
   function apptDetail(i) {
     const a = S.items[i]; if (!a || a.manual) return;
     modal(esc(a.patientName), `<dl class="kv">
@@ -353,6 +355,8 @@
         <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}</dd>
         <dt>Atendimento</dt><dd>${pagChip(a.pagamento, a.pagamentoInfo) || '<span class="muted">não informado</span>'}</dd>
         <dt>Confirmação</dt><dd>${confChip(a.conf)}${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</dd>
+        <dt>Pagamento</dt><dd>${a.pago ? '<span class="chip green">✓ Pago</span>' : a.pagamento === 'pacote' ? '<span class="chip violet">Pacote</span> <span class="fine">pago no mês</span>' : a.pagamento === 'plano' ? '<span class="chip">Plano</span>' : '<span class="chip amber">Em aberto</span>'}
+          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" data-ref="${esc(a.roomKey + '|' + a.eventId)}">Registrar pagamento</button>` : ''}</dd>
         ${a.seriesId ? '<dt>Repetição</dt><dd>Faz parte de uma série semanal</dd>' : ''}
       </dl>`,
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
@@ -488,9 +492,13 @@
           <div class="field"><label>Início do pacote</label><input type="date" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"></div></div>
           <div id="pacuso"></div></div>
       </fieldset>
+      ${p.id ? '<fieldset class="fs"><legend>Pagamentos</legend><div id="paybox"><span class="fine"><span class="spin"></span></span></div></fieldset>' : ''}
+      ${p.id ? '<fieldset class="fs"><legend>Anamnese pelo link</legend><div id="anambox"></div></fieldset>' : ''}
       <div class="field"><label>Observações de cadastro</label><textarea name="observacoes" placeholder="Ex.: prefere horário da manhã. Não escreva informação clínica aqui.">${esc(p.observacoes || '')}</textarea></div>
       <div id="pacerr"></div>`,
       `${p.id && isAdmin() ? `<button type="button" class="btn danger" data-act="del-pac" data-id="${esc(p.id)}">Excluir cadastro</button>` : ''}<span class="sp"></span><button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'pac', wide: true });
+    if (p.id) paintAnamBox(p);
+    if (p.id) paintPayBox(p);
     if (p.id && pag === 'pacote') {
       LM.packageUsage(S.G, cfg, p).then(u => {
         const el = document.getElementById('pacuso');
@@ -519,6 +527,271 @@
     closeModal(); toast('Cadastro excluído.');
     await ensurePatients(true);
     if (S.view === 'pacientes') viewPacientes();
+  }
+
+
+  /* ---------- pagamentos (recepção lança; admin e gerente veem o financeiro) ---------- */
+  const brl = v => (v === '' || v == null || isNaN(v)) ? '-' : 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const ymNow = () => LM.today().slice(0, 7);
+  const ymLabel = ym => { const [y, m] = ym.split('-'); return ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][+m - 1] + ' de ' + y; };
+  const ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + String(m).padStart(2, '0'); };
+  const ST_LABEL = { realizada: 'realizada', falta_dia: 'falta no dia', justificada: 'falta avisada', futura: 'marcada' };
+  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) : r.tipo === 'sessao' ? 'Sessão' : (r.descricao || 'Outro');
+  async function paintPayBox(p) {
+    const el = document.getElementById('paybox'); if (!el) return;
+    let list = [];
+    try { list = await LM.listReceipts(S.G, cfg, { patientId: p.id }); }
+    catch (e) { el.innerHTML = '<p class="fine" style="margin:0 0 10px">A planilha de recebimentos ainda não foi criada. A conta da clínica precisa entrar no sistema e clicar em Equipe > Sincronizar acessos.</p>'; return; }
+    if (!document.getElementById('paybox')) return;
+    const ym = ymNow();
+    const pac = p.pagamento === 'pacote' ? (list.some(r => r.tipo === 'pacote' && r.referencia === ym) ? `<div class="note ok" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: pago.</div>` : `<div class="note warn" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: em aberto.</div>`) : '';
+    el.innerHTML = pac + (list.length ? `<table class="tbl" style="margin-bottom:10px"><tbody>${list.slice(0, 6).map(r => `<tr><td>${br(r.data)}</td><td>${esc(tipoTxt(r))}</td><td>${esc(r.forma)}</td><td style="text-align:right"><b>${brl(r.valor)}</b></td></tr>`).join('')}</tbody></table>` : '<p class="fine" style="margin:0 0 10px">Nenhum pagamento lançado ainda.</p>') +
+      `<button type="button" class="btn small" data-act="pay-open" data-p="${esc(p.id)}">Registrar pagamento</button>`;
+  }
+  async function payOpen(el) {
+    await ensurePatients();
+    const p = S.patients.find(x => x.id === el.dataset.p);
+    if (!p) return toast('Paciente não encontrado.', true);
+    S.role.staff = S.role.staff || await LM.listStaff(S.G, cfg);
+    const [prices, sess, recs] = await Promise.all([LM.getPrices(S.G, cfg), LM.sessionsBetween(S.G, cfg, LM.addDays(LM.today(), -75), LM.addDays(LM.today(), 45)), LM.listReceipts(S.G, cfg, { patientId: p.id })]);
+    const mine = sess.filter(x => x.patientId === p.id).reverse();
+    const areaSess = x => { const t = x.therapists[0]; const s = t && S.role.staff.find(y => LM.normEmail(y.email) === LM.normEmail(t.email)); return LM.areaOf(s && s.especialidade); };
+    S._pay = { p, prices, mine, areaSess };
+    const ref = el.dataset.ref || '';
+    const pickSess = ref || ((mine.find(x => !x.pago && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada') || mine.find(x => !x.pago) || {}).ref || '');
+    const tipo = ref ? 'sessao' : p.pagamento === 'pacote' ? 'pacote' : 'sessao';
+    const pacPago = recs.some(r => r.tipo === 'pacote' && r.referencia === ymNow());
+    const lastArea = mine.length ? areaSess(mine[0]) : 'outros';
+    const seg = (v, l) => `<label><input type="radio" name="tipo" value="${v}" ${tipo === v ? 'checked' : ''} data-change="pay-tipo"><span>${l}</span></label>`;
+    modal('Registrar pagamento', `<input type="hidden" name="pid" value="${esc(p.id)}">
+      <div class="ptbox"><b>${esc(p.nome)}</b><span>${pagChip(p)}</span></div>
+      <div class="field"><label>O que foi pago</label><div class="seg">${seg('sessao', 'Sessão')}${seg('pacote', 'Pacote do mês')}${seg('outro', 'Outro')}</div></div>
+      <div class="field" id="pay-sess"><label>Sessão <span class="req">*</span></label><select name="ref" data-change="pay-ref">${mine.length ? mine.map(x => `<option value="${esc(x.ref)}" ${x.ref === pickSess ? 'selected' : ''}>${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.therapists.map(t => t.nome).join(' + '))} · ${ST_LABEL[LM.sessionStatus(x)]}${x.pago ? ' · já paga' : ''}</option>`).join('') : '<option value="">Nenhuma sessão nos últimos 75 dias</option>'}</select></div>
+      <div class="grid2 hidden" id="pay-pac"><div class="field"><label>Mês do pacote</label><input type="month" name="mes" value="${ymNow()}">${pacPago ? '<div class="fine" style="color:var(--amber)">O pacote deste mês já tem pagamento lançado.</div>' : ''}</div>
+        <div class="field"><label>Área</label><select name="area" data-change="pay-area">${Object.entries(LM.AREA_NOMES).map(([k, v]) => `<option value="${k}" ${k === lastArea ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div></div>
+      <div class="field hidden" id="pay-desc"><label>Descrição</label><input name="descricao" placeholder="Ex.: avaliação, taxa de material" maxlength="200"></div>
+      <div class="grid3"><div class="field"><label>Valor recebido <span class="req">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+        <div class="field"><label>Forma <span class="req">*</span></label><select name="forma">${LM.FORMAS.map(f => `<option>${esc(f)}</option>`).join('')}</select></div>
+        <div class="field"><label>Data</label><input type="date" name="data" value="${LM.today()}"></div></div>
+      <div class="field"><label>Observação</label><input name="obs" maxlength="300"></div><div id="payerr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Lançar</button>`, { form: 'pay' });
+    payTipo();
+  }
+  function payTipo() {
+    const f = document.querySelector('form[data-submit="pay"]'); if (!f || !S._pay) return;
+    const t = f.querySelector('input[name=tipo]:checked').value;
+    document.getElementById('pay-sess').classList.toggle('hidden', t !== 'sessao');
+    document.getElementById('pay-pac').classList.toggle('hidden', t === 'sessao');
+    document.getElementById('pay-desc').classList.toggle('hidden', t !== 'outro');
+    let v = '';
+    if (t === 'sessao') { const x = S._pay.mine.find(y => y.ref === f.ref.value); v = x ? LM.priceFor(S._pay.prices, S._pay.areaSess(x), 'sessao') : ''; }
+    else if (t === 'pacote') v = LM.priceFor(S._pay.prices, f.area.value, 'pacote');
+    f.valor.value = v === '' ? '' : String(v).replace('.', ',');
+  }
+  async function submitPay(f) {
+    const d = Object.fromEntries(new FormData(f)), P = S._pay;
+    const err = m => { document.getElementById('payerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
+    const x = d.tipo === 'sessao' ? P.mine.find(y => y.ref === d.ref) : null;
+    if (x && x.pago && !confirm('Essa sessão já tem pagamento lançado. Lançar outro mesmo assim?')) return;
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : d.tipo === 'pacote' ? d.mes : '', area: x ? P.areaSess(x) : d.area,
+        descricao: d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs }, S.user.email, S.role.staff);
+    } catch (e) { btn.disabled = false; return err(e.message); }
+    closeModal(); toast('Pagamento lançado.');
+    if (S.view === 'agenda') viewAgenda().catch(fail);
+    if (S.view === 'financeiro') viewFinanceiro().catch(fail);
+  }
+
+  async function viewFinanceiro() {
+    S.finYm = S.finYm || ymNow(); S.finTab = S.finTab || 'resumo';
+    S.role.staff = await LM.listStaff(S.G, cfg);
+    let r;
+    try { r = await LM.monthReport(S.G, cfg, S.finYm, S.role.staff, S.user.email); }
+    catch (e) {
+      if (S.view !== 'financeiro') return;
+      return main(header('Financeiro') + `<div class="card pad"><div class="note warn">Não consegui abrir as planilhas do financeiro. A conta da clínica (${esc(cfg.CLINIC_ACCOUNT || '')}) precisa entrar no sistema e clicar em <b>Equipe > Sincronizar acessos</b>. Isso cria as planilhas e libera pra administradores e gerentes.</div><p class="fine">${esc(e.message)}</p></div>`);
+    }
+    if (S.view !== 'financeiro') return;
+    S.fin = r;
+    const kp = (l, v, cls, sub) => `<div class="card kpi ${cls || ''}"><div class="l">${l}</div><div class="v" style="font-size:1.35rem">${v}</div>${sub ? `<div class="fine">${sub}</div>` : ''}</div>`;
+    const tab = (k, l) => `<button class="btn ${S.finTab === k ? 'primary' : ''}" data-act="fin-tab" data-t="${k}">${l}</button>`;
+    main(header('Financeiro', ymLabel(S.finYm), `<button class="btn icon" data-act="fin-mes" data-n="-1" aria-label="Mês anterior">${ic('left')}</button><button class="btn" data-act="fin-mes" data-n="0">Este mês</button><button class="btn icon" data-act="fin-mes" data-n="1" aria-label="Próximo mês">${ic('right')}</button>`) + `
+      <div class="kpis">${kp('Recebido', brl(r.recebido), 'k-green', r.receipts.length + ' lançamento' + (r.receipts.length === 1 ? '' : 's'))}
+        ${kp('Imposto', r.imposto == null ? '<span style="font-size:1rem">configure</span>' : brl(r.imposto), '', r.imposto == null ? 'em Configurações' : 'Simples Nacional, ' + String(r.imposto_pct).replace('.', ',') + '%')}
+        ${kp('Repasses', brl(r.repasses), '', r.profs.length + ' profissiona' + (r.profs.length === 1 ? 'l' : 'is'))}
+        ${kp('Fica pra clínica', brl(r.resultado), r.resultado < 0 ? 'k-red' : '', 'recebido menos imposto e repasses')}</div>
+      <div class="toolbar" style="gap:6px;flex-wrap:wrap">${tab('resumo', 'Recebimentos')}${tab('receber', 'A receber' + (r.pendentes.length ? ' (' + r.pendentes.length + ')' : ''))}${tab('repasses', 'Repasses')}${tab('config', 'Preços e impostos')}</div>
+      <div id="finbody"></div>`);
+    paintFin();
+  }
+  function paintFin() {
+    const r = S.fin, el = document.getElementById('finbody'); if (!el) return;
+    if (S.finTab === 'resumo') {
+      const semNF = S.finSemNF ? r.receipts.filter(x => !x.nf_numero) : r.receipts;
+      el.innerHTML = `<div class="toolbar"><label class="check" style="margin:0"><input type="checkbox" data-change="fin-nf" ${S.finSemNF ? 'checked' : ''}> Só os sem nota fiscal (${r.semNF})</label><span class="sp"></span>
+          <button class="btn small" data-act="fin-csv">Exportar CSV</button><a class="btn small" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir o Emissor Nacional de NFS-e</a></div>
+        <div class="card">${semNF.length ? `<table class="tbl"><thead><tr><th>Data</th><th>Paciente</th><th>O quê</th><th>Forma</th><th style="text-align:right">Valor</th><th>Nota fiscal</th><th></th></tr></thead><tbody>${semNF.map(x => { const i = r.receipts.indexOf(x); return `<tr>
+          <td>${br(x.data)}</td><td><div class="n">${esc(x.paciente_nome)}</div><div class="s">por ${esc(x.lancado_por)}</div></td><td>${esc(tipoTxt(x))}${x.obs ? `<div class="s">${esc(x.obs)}</div>` : ''}</td><td>${esc(x.forma)}</td>
+          <td style="text-align:right"><b>${brl(x.valor)}</b></td>
+          <td>${x.nf_numero ? `<span class="chip green">nº ${esc(x.nf_numero)}</span>` : `<button class="btn small" data-act="fin-nf" data-i="${i}">Registrar nº</button>`}</td>
+          <td style="text-align:right"><button class="btn small ghost" data-act="fin-undo" data-i="${i}">Desfazer</button></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Nenhum recebimento neste mês.</div>'}</div>
+        <p class="fine" style="margin-top:10px">A nota é emitida no Emissor Nacional (gratuito, com o gov.br da clínica). Depois de emitir, registre o número aqui pra controlar o que falta.</p>`;
+    } else if (S.finTab === 'receber') {
+      el.innerHTML = `<div class="card">${r.pendentes.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>O quê</th><th style="text-align:right">Valor de tabela</th><th></th></tr></thead><tbody>${r.pendentes.map(x => `<tr>
+          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)}${x.status === 'falta_dia' ? ' <span class="chip amber">falta no dia</span>' : ''}`}</td>
+          <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right"><button class="btn small" data-act="pay-open" data-p="${esc(x.patientId)}" ${x.tipo === 'sessao' ? `data-ref="${esc(x.ref)}"` : ''}>Lançar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada em aberto neste mês.</div>'}</div>
+        <p class="fine" style="margin-top:10px">Sessão particular que já aconteceu (ou falta no dia) sem pagamento, e pacote do mês sem pagamento. Plano de saúde fica de fora por enquanto.</p>`;
+    } else if (S.finTab === 'repasses') {
+      el.innerHTML = r.profs.length ? r.profs.map((b, i) => `<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${esc(LM.AREA_NOMES[b.area])} · ${brl(b.unit)} por sessão</div></div>
+          <div class="fine">${b.realizadas} realizada${b.realizadas === 1 ? '' : 's'} · ${b.faltas_dia} falta${b.faltas_dia === 1 ? '' : 's'} no dia · ${b.justificadas} avisada${b.justificadas === 1 ? '' : 's'}${b.futuras ? ' · ' + b.futuras + ' ainda marcada' + (b.futuras === 1 ? '' : 's') : ''}</div>
+          <div style="text-align:right;min-width:120px"><b style="font-size:1.1rem">${brl(b.valor)}</b><div class="fine">${b.pago ? (b.pago >= b.valor ? '<span style="color:var(--green)">pago</span>' : 'pago ' + brl(b.pago)) : 'a pagar'}</div></div>
+          <button class="btn small" data-act="rep-pay" data-i="${i}">Registrar pagamento</button><button class="btn small" data-act="rep-doc" data-i="${i}">Demonstrativo</button><button class="btn small ghost" data-act="rep-det" data-i="${i}">Ver sessões</button></div>
+          <div id="repdet${i}" class="hidden" style="margin-top:10px">${b.sessoes.map(x => `<div class="fine">${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.patientName)} · ${ST_LABEL[x.status]}${x.status === 'justificada' ? ' (não conta)' : x.status === 'futura' ? '' : ' (conta)'}</div>`).join('')}
+          ${b.pagamentos.map(p => `<div class="fine" style="color:var(--green)">Pago ${brl(p.valor)} em ${br(p.pago_em)}${p.comprovante ? ' · ' + esc(p.comprovante) : ''}</div>`).join('')}</div></div>`).join('') +
+        '<p class="fine">Conta sessão realizada e falta no dia. Falta avisada com 24h ou mais de antecedência não conta. Sessão com 2 profissionais conta pros dois. O repasse do mês é pago no dia 5 do mês seguinte.</p>'
+        : '<div class="card"><div class="empty">Nenhuma sessão neste mês.</div></div>';
+    } else {
+      el.innerHTML = '<div class="card pad"><span class="spin"></span> Carregando...</div>';
+      Promise.all([LM.getPrices(S.G, cfg), LM.getFinConfig(S.G, cfg)]).then(([pr, fc]) => {
+        if (S.finTab !== 'config' || !document.getElementById('finbody')) return;
+        const num = v => v === '' || isNaN(v) ? '' : String(v).replace('.', ',');
+        el.innerHTML = `<form data-submit="fincfg" novalidate><div class="card"><table class="tbl"><thead><tr><th>Área</th><th>Sessão avulsa</th><th>Pacote</th><th>Sessões no pacote</th><th>Repasse por sessão</th></tr></thead><tbody>${pr.map(p => {
+          const rp = fc.repasses.find(x => x.area === p.area) || {};
+          return `<tr><td><b>${esc(LM.AREA_NOMES[p.area] || p.nome)}</b></td><td><input name="s_${p.area}" value="${num(p.sessao)}" inputmode="decimal" style="max-width:110px"></td><td><input name="p_${p.area}" value="${num(p.pacote)}" inputmode="decimal" style="max-width:110px"></td>
+            <td><input name="n_${p.area}" value="${p.sessoes_pacote}" type="number" min="1" max="31" style="max-width:80px"></td><td><input name="r_${p.area}" value="${num(rp.valor_sessao)}" inputmode="decimal" style="max-width:110px"></td></tr>`;
+        }).join('')}</tbody></table></div>
+        <div class="card pad" style="margin-top:14px"><div class="grid2"><div class="field"><label>Imposto sobre o recebido (%)</label><input name="imposto_pct" value="${num(fc.imposto_pct === '' ? '' : Number(fc.imposto_pct))}" inputmode="decimal" placeholder="Ex.: 6">
+          <div class="fine">Simples Nacional: a alíquota efetiva depende do anexo (III ou V, pelo Fator R) e do faturamento dos últimos 12 meses. Pegue o número com o contador. Deixe em branco se ainda não souber.</div></div></div>
+          <div class="note info">Os preços aparecem pra recepção quando ela lança um pagamento. O repasse e o imposto só administrador e gerente veem.</div><div id="cfgerr"></div>
+          <div style="text-align:right"><button class="btn primary" type="submit">Salvar</button></div></div></form>`;
+        S._finCfg = { pr, fc };
+      }).catch(e => { el.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; });
+    }
+  }
+  async function submitFinCfg(f) {
+    const d = Object.fromEntries(new FormData(f)), { pr, fc } = S._finCfg;
+    const err = m => { document.getElementById('cfgerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
+    const prices = pr.map(p => ({ area: p.area, nome: p.nome, sessao: d['s_' + p.area] || '', pacote: d['p_' + p.area] || '', sessoes_pacote: d['n_' + p.area] || 4 }));
+    const repasses = pr.map(p => ({ area: p.area, valor_sessao: d['r_' + p.area] || '' }));
+    try {
+      await LM.savePrices(S.G, cfg, prices, S.user.email, S.role.staff);
+      await LM.saveFinConfig(S.G, cfg, { imposto_pct: d.imposto_pct || '', repasses }, S.user.email, S.role.staff);
+    } catch (e) { return err(e.message); }
+    toast('Configurações salvas.'); S.finTab = 'config'; viewFinanceiro().catch(fail);
+  }
+  function repPay(i) {
+    const b = S.fin.profs[i]; S._rep = b;
+    const falta = Math.max(0, Math.round((b.valor - b.pago) * 100) / 100);
+    modal('Pagamento de repasse', `<div class="ptbox"><b>${esc(b.nome)}</b><span>${ymLabel(S.fin.ym)} · ${b.contam} sessões que contam × ${brl(b.unit)} = ${brl(b.valor)}</span>${b.pago ? `<span>Já pago: ${brl(b.pago)}</span>` : ''}</div>
+      <div class="grid2"><div class="field"><label>Valor pago <span class="req">*</span></label><input name="valor" value="${String(falta).replace('.', ',')}" inputmode="decimal"></div><div class="field"><label>Pago em</label><input type="date" name="pago_em" value="${LM.today()}"></div></div>
+      <div class="field"><label>Nota fiscal ou recibo do profissional</label><input name="comprovante" placeholder="Ex.: NF 123, recibo, Pix" maxlength="120"></div><div class="field"><label>Observação</label><input name="obs" maxlength="300"></div><div id="reperr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Registrar</button>`, { form: 'rep' });
+  }
+  /* Demonstrativo do repasse (vai pro profissional conferir e assinar) */
+  async function repDoc(i) {
+    const b = S.fin.profs[i], clinic = await loadClinic();
+    const st = S.role.staff.find(x => LM.normEmail(x.email) === LM.normEmail(b.email)) || {};
+    const e = v => esc(v);
+    const linhas = b.sessoes.filter(x => x.status !== 'futura').map(x => `<tr><td>${br(dateOf(x.start))} ${hhmm(x.start)}</td><td>${e(x.patientName)}</td><td>${ST_LABEL[x.status]}</td><td style="text-align:right">${x.status === 'justificada' ? '-' : brl(b.unit)}</td></tr>`).join('');
+    const body = `<table class="mt"><tr><th>Profissional</th><td>${e(b.nome)}${st.registro ? ' · ' + e(st.registro) : ''}</td></tr><tr><th>Mês</th><td>${ymLabel(S.fin.ym)}</td></tr><tr><th>Valor por sessão</th><td>${brl(b.unit)} (${e(LM.AREA_NOMES[b.area])})</td></tr></table>
+      <h2>Sessões</h2><table class="mt"><tr><th>Data</th><th>Paciente</th><th>Situação</th><th style="text-align:right">Repasse</th></tr>${linhas}
+      <tr><th colspan="3">Total (${b.contam} sessões que contam)</th><th style="text-align:right">${brl(b.valor)}</th></tr></table>
+      ${b.pagamentos.length ? '<h2>Pagamentos</h2>' + b.pagamentos.map(p => `<p>${brl(p.valor)} pago em ${br(p.pago_em)}${p.comprovante ? ' · ' + e(p.comprovante) : ''}</p>`).join('') : ''}
+      <p style="font-size:9pt;color:#5d6a7b">Conta sessão realizada e falta no dia. Falta avisada com 24h ou mais de antecedência não conta.</p>`;
+    await window.LMDocs.output({ title: 'Demonstrativo de repasse', file: 'Repasse_' + S.fin.ym + '_' + b.nome.replace(/\W+/g, '_'), body, prof: { nome: b.nome, especialidade: st.especialidade || '', registro: st.registro || '' }, clinic, responsavel: false, blank: false }, 'pdf');
+  }
+  function finCsv() {
+    const r = S.fin, q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = [['data', 'paciente', 'tipo', 'referencia', 'forma', 'valor', 'nota_fiscal', 'lancado_por']].concat(r.receipts.map(x => [x.data, x.paciente_nome, LM.TIPOS_REC[x.tipo] || x.tipo, x.referencia, x.forma, String(x.valor).replace('.', ','), x.nf_numero, x.lancado_por]));
+    const blob = new Blob(['\ufeff' + rows.map(l => l.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'recebimentos_' + r.ym + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+  }
+  async function submitRep(f) {
+    const d = Object.fromEntries(new FormData(f)), b = S._rep;
+    try { await LM.payRepasse(S.G, cfg, { mes: S.fin.ym, prof_email: b.email, prof_nome: b.nome, sessoes: b.contam, valor: d.valor, pago_em: d.pago_em, comprovante: d.comprovante, obs: d.obs }, S.user.email, S.role.staff); }
+    catch (e) { document.getElementById('reperr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast('Repasse registrado.'); S.finTab = 'repasses'; viewFinanceiro().catch(fail);
+  }
+
+  /* ---------- anamnese pelo link (o responsável preenche antes da consulta) ---------- */
+  function paintAnamBox(p) {
+    const el = document.getElementById('anambox'); if (!el) return;
+    const s = LM.anamStatus(p), dt = iso => when2(iso);
+    const temMail = p.aceita_email === 'sim' && p.email1;
+    let st;
+    if (s.st === 'nenhum') st = `<p class="fine" style="margin:0 0 10px">O responsável recebe um link pra preencher a anamnese pelo celular antes da primeira sessão. ${temMail ? 'Vai por e-mail para ' + esc(p.email1) + ' e você também pode mandar pelo WhatsApp.' : 'Sem e-mail com aceite: você manda o link pelo WhatsApp.'}</p>`;
+    else if (s.st === 'gerando') st = `<div class="note info" style="margin:0 0 10px"><span class="spin"></span> Pedido feito em ${dt(s.em)}. Gerando o link, leva alguns segundos.</div>`;
+    else if (s.st === 'enviado') st = `<div class="note info" style="margin:0 0 10px">Link gerado em ${dt(s.em)}. ${s.email ? 'E-mail enviado.' : 'Sem e-mail: mande o link pelo WhatsApp.'} Aguardando o responsável preencher (o link vale 15 dias).</div>`;
+    else if (s.st === 'vencido') st = `<div class="note warn" style="margin:0 0 10px">O link de ${dt(s.em)} venceu sem resposta. Mande de novo.</div>`;
+    else st = `<div class="note ok" style="margin:0 0 10px">✓ Respondida em ${dt(s.em)}.${isAdmin() ? '' : ' Só administradores leem as respostas.'}</div>`;
+    const b = [];
+    if (s.st === 'respondida' && isAdmin()) b.push(`<button type="button" class="btn primary small" data-act="anam-resp" data-id="${esc(p.id)}">Ver respostas e encaminhar</button>`);
+    if (s.link) {
+      b.push(`<button type="button" class="btn small" data-act="anam-copy" data-l="${esc(s.link)}">Copiar link</button>`);
+      const wa = LM.waLink(p.telefone, `Olá${p.responsavel ? ', ' + p.responsavel.split(' ')[0] : ''}! Aqui é do Espaço LivreMente. Pra gente conhecer melhor ${p.nome.split(' ')[0]} antes do atendimento, você pode preencher a ficha de anamnese por este link? Leva uns 15 minutos e dá pra fazer pelo celular: ${s.link}`);
+      if (wa) b.push(`<a class="btn small" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>`);
+    }
+    b.push(`<button type="button" class="btn small" data-act="anam-req" data-id="${esc(p.id)}">${s.st === 'nenhum' ? 'Enviar anamnese' : 'Enviar de novo'}</button>`);
+    el.innerHTML = st + `<div class="acts2" style="display:flex;gap:8px;flex-wrap:wrap">${b.join('')}</div>`;
+    if (s.st === 'gerando' && !p._poll) { p._poll = 1; setTimeout(() => refreshAnamBox(p.id, 0), 4000); }
+  }
+  async function refreshAnamBox(id, n) {
+    if (!document.getElementById('anambox')) return;
+    await ensurePatients(true);
+    const p = S.patients.find(x => x.id === id); if (!p) return;
+    p._poll = 1; paintAnamBox(p);
+    if (LM.anamStatus(p).st === 'gerando' && n < 6) setTimeout(() => refreshAnamBox(id, n + 1), 5000);
+    else if (LM.anamStatus(p).st === 'gerando') { const el = document.getElementById('anambox'); if (el) el.insertAdjacentHTML('beforeend', '<p class="fine" style="margin:8px 0 0">O link ainda não ficou pronto. Confira em Equipe > E-mails automáticos se o robô está ligado, ou abra o cadastro de novo daqui a pouco.</p>'); }
+  }
+  async function anamRequest(el) {
+    const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
+    const c = await loadClinic();
+    if (!c.emailUrl) { toast('Antes, configure os e-mails automáticos em Equipe.', true); return; }
+    if (LM.anamStatus(p).st !== 'nenhum' && !confirm('Mandar um link novo? O link anterior deixa de funcionar.')) return;
+    el.disabled = true;
+    try { p.anam_pedido = await LM.requestAnamnese(S.G, cfg, p, S.user.email); }
+    catch (e) { el.disabled = false; toast(e.message, true); return; }
+    p.anam_link = ''; p._poll = 0;
+    pingMail('');
+    paintAnamBox(p);
+  }
+  async function anamResponses(id) {
+    const p = S.patients.find(x => x.id === id); if (!p) return;
+    const list = await LM.listAnamResponses(S.G, cfg, id);
+    if (!list.length) return modal('Anamnese do responsável', '<div class="note warn">Não achei as respostas. Peça para a conta da clínica entrar no sistema (ela libera a planilha das anamneses para os administradores).</div>', '<button class="btn" data-act="close">Fechar</button>');
+    S._anamResp = list[0];
+    const r = list[0];
+    const enc = r.enc.length ? `<div class="note info">Encaminhada para: ${r.enc.map(x => `<b>${esc(x.nome)}</b> (${br(String(x.em).slice(0, 10))})`).join(', ')}</div>` : '';
+    modal(esc(p.nome), `<div class="ptbox"><b>${esc(p.nome)}</b><span>Nascimento: ${p.nascimento ? br(p.nascimento) + ' (' + age(p.nascimento) + ')' : 'não informado'}</span><span>Preenchida pelo responsável em ${when2(r.respondido_em)}</span></div>${enc}${anamBody(r.d)}`,
+      `<button class="btn" data-act="anam-resp-pdf">PDF / Imprimir</button><span class="sp"></span><button class="btn" data-act="close">Fechar</button><button class="btn primary" data-act="anam-fwd">Encaminhar</button>`, { wide: true, sub: 'Anamnese do responsável' });
+  }
+  function anamForward() {
+    const r = S._anamResp; if (!r) return;
+    const ps = atendem().filter(s => s.evoId);
+    if (!ps.length) return toast('Nenhum profissional com planilha de evoluções ainda.', true);
+    const ja = e => r.enc.find(x => LM.normEmail(x.email) === LM.normEmail(e));
+    const quer = window.LM_ANAM.valor(r.d.terapias);
+    modal('Encaminhar anamnese', `<p class="fine" style="margin-top:0">A anamnese aparece na aba <b>Anamneses</b> de cada profissional escolhido. Ele pode ler, imprimir e complementar.${quer ? '<br>O responsável marcou interesse em: <b>' + esc(quer) + '</b>.' : ''}</p>
+      <div class="checks">${ps.map(s => { const j = ja(s.email); return `<label class="check"><input type="checkbox" name="fwd" value="${esc(s.email)}" ${j ? 'disabled checked' : ''}> ${esc(s.nome)}${s.especialidade ? ' · ' + esc(s.especialidade) : ''}${j ? ` <span class="chip gray">já encaminhada</span>` : ''}</label>`; }).join('')}</div><div id="fwderr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Encaminhar</button>`, { form: 'fwd' });
+  }
+  async function submitForward(f) {
+    const r = S._anamResp;
+    const emails = [...f.querySelectorAll('input[name=fwd]:checked:not(:disabled)')].map(x => x.value);
+    const targets = atendem().filter(s => emails.includes(s.email)).map(s => ({ email: s.email, nome: s.nome, evoId: s.evoId }));
+    const btn = f.querySelector('button[type=submit]'); if (btn) btn.disabled = true;
+    try { await LM.forwardAnamnese(S.G, cfg, r, targets, S.user.email, S.role.staff); }
+    catch (e) { if (btn) btn.disabled = false; document.getElementById('fwderr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast(targets.length > 1 ? 'Anamnese encaminhada para ' + targets.length + ' profissionais.' : 'Anamnese encaminhada para ' + targets[0].nome + '.');
+  }
+  async function anamRespPdf() {
+    const r = S._anamResp; if (!r) return;
+    const clinic = await loadClinic();
+    const rec = { paciente_nome: r.paciente_nome, nascimento: r.nascimento, data_atendimento: String(r.respondido_em).slice(0, 10), evolucao: JSON.stringify(Object.assign({}, r.d, { origem: 'responsavel' })) };
+    const doc = window.LMDocs.anamneseDoc(rec, { nome: r.enc.map(x => x.nome).join(', ') || 'ainda não encaminhada' }, clinic);
+    await window.LMDocs.output(doc, 'pdf');
   }
 
   /* ---------- e-mails automáticos (robô no Apps Script da conta da clínica) ---------- */
@@ -662,9 +935,9 @@
       ${isAdmin() ? `<div class="card pad" style="margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 4px">E-mails automáticos</h3><div class="fine" id="mailsum">Carregando...</div></div><button class="btn" data-act="mail-setup">Configurar</button></div>` : ''}
       <div class="card pad" style="margin-top:16px"><h3>O que cada perfil vê</h3><dl class="kv">
         <dt>Administrador</dt><dd>Tudo, inclusive cadastrar pessoas e ler as evoluções de todos.</dd>
-        <dt>Gerente</dt><dd>Agenda, confirmações, pacientes e equipe (só leitura da equipe). Não vê evoluções.</dd>
+        <dt>Gerente</dt><dd>Agenda, confirmações, pacientes, financeiro e equipe (só leitura da equipe). Não vê evoluções.</dd>
         <dt>Atende pacientes</dt><dd>Quem não é terapeuta mas tem "Também atende" marcado ganha agenda e evoluções próprias, e só vê as próprias.</dd>
-        <dt>Recepção</dt><dd>Agenda, confirmações e cadastro de pacientes. Não vê equipe nem evoluções.</dd>
+        <dt>Recepção</dt><dd>Agenda, confirmações, cadastro de pacientes e lançamento de pagamentos (vê só se está pago). Não vê financeiro, equipe nem evoluções.</dd>
         <dt>Terapeuta</dt><dd>A própria agenda, as salas livres e as próprias evoluções. Não vê responsável, telefone nem forma de pagamento.</dd></dl></div>`);
     if (isAdmin()) loadClinic().then(c => mailStatus(c.emailUrl).then(st => { const el = document.getElementById('mailsum'); if (el) el.innerHTML = mailSummary(c.emailUrl, st); }));
     if (isAdmin()) loadClinic().then(c => { const el = document.getElementById('clinicsum'); if (el) el.innerHTML = `${esc(c.nome)} · ${c.cnpj ? 'CNPJ ' + esc(c.cnpj) : '<span style="color:var(--red)">CNPJ não preenchido (sai nos documentos)</span>'}<br>${esc(c.endereco)}`; });
@@ -938,7 +1211,7 @@
       <div class="card">${list.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>Data</th><th>Área</th><th></th></tr></thead><tbody>${list.map(e => {
         const d = LM.anamneseData(e), nc = comps.filter(c => c.referente_a === e.id).length;
         return `<tr class="click" data-act="anam-view" data-id="${esc(e.id)}"><td><div class="n">${esc(e.paciente_nome)}</div><div class="s">${e.nascimento ? age(e.nascimento) : ''}</div></td><td>${br(e.data_atendimento)}</td>
-          <td>${d.area ? esc((window.LMDocs.AREAS[d.area] || [d.area])[0]) : '<span class="muted">-</span>'}</td><td style="text-align:right">${nc ? `<span class="chip gray">+${nc} complemento${nc > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+          <td>${d.origem === window.LM_ANAM.ORIGEM_RESP ? '<span class="chip violet">Do responsável</span>' : d.area ? esc((window.LMDocs.AREAS[d.area] || [d.area])[0]) : '<span class="muted">-</span>'}</td><td style="text-align:right">${nc ? `<span class="chip gray">+${nc} complemento${nc > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
       }).join('')}</tbody></table>` : '<div class="empty">Nenhuma anamnese registrada.</div>'}</div>
       <p class="fine" style="margin-top:10px">A anamnese fica junto das evoluções do profissional: só ele e os administradores conseguem abrir.</p>`;
   }
@@ -949,6 +1222,7 @@
     S._anamPats = pats;
     const D = window.LMDocs, area = D.areaFor(t.especialidade);
     const field = ([k, label, type, o]) => {
+      if (type === 'multi') return `<div class="field"><label>${esc(label)}</label><div class="checks">${o.map(x => `<label class="check"><input type="checkbox" name="a_${k}" value="${esc(x)}"> ${esc(x)}</label>`).join('')}</div></div>`;
       if (type === 'opt') return `<div class="field"><label>${esc(label)}</label><div class="seg" style="grid-auto-flow:column">${o.map(x => `<label style="padding:8px 10px"><input type="radio" name="a_${k}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join('')}</div></div>`;
       if (type === 'long') return `<div class="field"><label>${esc(label)}${k === 'queixa' ? ' <span class="req">*</span>' : ''}</label><textarea name="a_${k}" rows="3"></textarea></div>`;
       return `<div class="field"><label>${esc(label)}</label><input name="a_${k}" autocomplete="off"></div>`;
@@ -975,24 +1249,31 @@
     if (!p) return err('Escolha o paciente.');
     const dados = { area: d.area || '', modulo: d.modulo || '', obs_prof: d.obs_prof || '', marcos: [] };
     Object.keys(d).filter(k => k.startsWith('a_')).forEach(k => { dados[k.slice(2)] = d[k]; });
+    window.LMDocs.ANAM.forEach(sec => sec.f.filter(x => x[2] === 'multi').forEach(([k]) => { dados[k] = fd.getAll('a_' + k); }));
     window.LMDocs.ANAM.forEach(sec => (sec.marcos || []).forEach((m, i) => dados.marcos.push({ idade: d[`m_${i}_idade`] || '', obs: d[`m_${i}_obs`] || '' })));
     try { await LM.saveAnamnese(S.G, S.evo.t.evoId, { paciente_id: p.id, paciente_nome: p.nome, nascimento: p.nascimento, data: d.data, dados }, { email: S.user.email, nome: S.evo.t.nome }); }
     catch (e) { return err(e.message); }
     closeModal(); toast('Anamnese salva.'); S.evoTab = 'anam'; await paintEvo(S.evo.t);
   }
+  function anamBody(d) {
+    const D = window.LMDocs, V = window.LM_ANAM.valor;
+    return D.ANAM.concat([D.DIA]).map(sec => {
+      const rows = sec.f.filter(([k]) => V(d[k]));
+      const marcos = (sec.marcos || []).map((m, i) => [m, (d.marcos || [])[i] || {}]).filter(([, r]) => r.idade || r.obs);
+      if (!rows.length && !marcos.length) return '';
+      return `<div class="evo-block"><h5>${esc(sec.t)}</h5>${marcos.map(([m, r]) => `<p><b>${esc(m)}:</b> ${esc(r.idade)}${r.obs ? ' · ' + esc(r.obs) : ''}</p>`).join('')}${rows.map(([k, l]) => `<p><b>${esc(l)}</b><br>${esc(V(d[k]))}</p>`).join('')}</div>`;
+    }).join('');
+  }
   function anamView(id) {
     const e = S.evo.list.find(x => x.id === id); if (!e) return;
     const D = window.LMDocs, d = LM.anamneseData(e);
     const comps = S.evo.list.filter(c => c.tipo === 'complemento' && c.referente_a === id).sort((a, b) => a.criado_em.localeCompare(b.criado_em));
-    const mine = LM.normEmail(e.autor_email) === me();
+    const mine = LM.normEmail(e.autor_email) === me() || (d.origem === window.LM_ANAM.ORIGEM_RESP && S.evo.own);
     const val = v => v ? `<p>${esc(v)}</p>` : '<p class="muted">Não informado</p>';
-    let h = `<div class="ptbox"><b>${esc(e.paciente_nome)}</b><span>Nascimento: ${e.nascimento ? br(e.nascimento) + ' (' + age(e.nascimento) + ')' : 'não informado'}</span><span>Anamnese de ${br(e.data_atendimento)} · ${esc(e.autor_nome)}</span></div>`;
-    D.ANAM.forEach(sec => {
-      const rows = sec.f.filter(([k]) => d[k]);
-      const marcos = (sec.marcos || []).map((m, i) => [m, (d.marcos || [])[i] || {}]).filter(([, r]) => r.idade || r.obs);
-      if (!rows.length && !marcos.length) return;
-      h += `<div class="evo-block"><h5>${esc(sec.t)}</h5>${marcos.map(([m, r]) => `<p><b>${esc(m)}:</b> ${esc(r.idade)}${r.obs ? ' · ' + esc(r.obs) : ''}</p>`).join('')}${rows.map(([k, l]) => `<p><b>${esc(l)}</b><br>${esc(d[k])}</p>`).join('')}</div>`;
-    });
+    const doResp = d.origem === window.LM_ANAM.ORIGEM_RESP;
+    let h = `<div class="ptbox"><b>${esc(e.paciente_nome)}</b><span>Nascimento: ${e.nascimento ? br(e.nascimento) + ' (' + age(e.nascimento) + ')' : 'não informado'}</span>` +
+      (doResp ? `<span>Preenchida pelo responsável em ${br(e.data_atendimento)} · encaminhada por ${esc(d.encaminhado_por || 'administrador')}</span>` : `<span>Anamnese de ${br(e.data_atendimento)} · ${esc(e.autor_nome)}</span>`) + '</div>';
+    h += anamBody(d);
     if (d.modulo) h += `<div class="evo-block"><h5>Módulo: ${esc((D.AREAS[d.area] || [d.area || 'Área'])[0])}</h5>${val(d.modulo)}</div>`;
     if (d.obs_prof) h += `<div class="evo-block"><h5>Observações do profissional</h5>${val(d.obs_prof)}</div>`;
     const when = iso => { const ms = Date.parse(iso); return isNaN(ms) ? '' : br(LM.localParts(ms).date) + ' ' + LM.localParts(ms).time; };
@@ -1054,6 +1335,29 @@
       closeModal(); toast(n > 1 ? n + ' sessões canceladas.' : 'Sessão cancelada.'); return viewAgenda();
     },
     'del-pac': el => delPac(el),
+    'pay-open': el => payOpen(el),
+    'fin-tab': el => { S.finTab = el.dataset.t; viewFinanceiro().catch(fail); },
+    'fin-mes': el => { const n = Number(el.dataset.n); S.finYm = n ? ymAdd(S.finYm || ymNow(), n) : ymNow(); viewFinanceiro().catch(fail); },
+    'fin-nf': async el => {
+      const x = S.fin.receipts[Number(el.dataset.i)]; const n = prompt('Número da nota fiscal emitida pra ' + x.paciente_nome + ':'); if (!n) return;
+      try { await LM.setReceiptNF(S.G, cfg, x, n, LM.today(), S.user.email, S.role.staff); } catch (e) { return toast(e.message, true); }
+      toast('Nota registrada.'); viewFinanceiro().catch(fail);
+    },
+    'fin-undo': async el => {
+      const x = S.fin.receipts[Number(el.dataset.i)];
+      if (!confirm('Desfazer o lançamento de ' + brl(x.valor) + ' de ' + x.paciente_nome + '?')) return;
+      try { await LM.cancelReceipt(S.G, cfg, x, S.user.email, S.role.staff); } catch (e) { return toast(e.message, true); }
+      toast('Lançamento desfeito.'); viewFinanceiro().catch(fail);
+    },
+    'rep-pay': el => repPay(Number(el.dataset.i)),
+    'rep-doc': el => repDoc(Number(el.dataset.i)),
+    'fin-csv': () => finCsv(),
+    'rep-det': el => document.getElementById('repdet' + el.dataset.i).classList.toggle('hidden'),
+    'anam-req': el => anamRequest(el),
+    'anam-resp': el => anamResponses(el.dataset.id),
+    'anam-fwd': () => anamForward(),
+    'anam-resp-pdf': () => anamRespPdf(),
+    'anam-copy': el => { (navigator.clipboard ? navigator.clipboard.writeText(el.dataset.l) : Promise.reject()).then(() => toast('Link copiado.')).catch(() => prompt('Copie o link:', el.dataset.l)); },
     'mail-setup': () => mailSetup(),
     'mail-save': async el => {
       const v = document.getElementById('mailurl').value.trim(), out = document.getElementById('mailurlres');
@@ -1146,7 +1450,9 @@
     pfil: () => paintPatients(),
     'conf-h': el => { S.confHours = Number(el.value); viewConfirmacoes(); },
     'anam-area': el => { const q = document.getElementById('areaq'); if (q) q.textContent = el.value ? window.LMDocs.AREAS[el.value][1] : ''; },
-    perfil: () => syncPerfil()
+    perfil: () => syncPerfil(),
+    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(),
+    'fin-nf': el => { S.finSemNF = el.checked; paintFin(); }
   };
   const INPUTS = {
     pfilter: el => {
@@ -1161,7 +1467,7 @@
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);
     }
   };
-  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam };
+  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, fincfg: submitFinCfg, rep: submitRep };
 
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');
