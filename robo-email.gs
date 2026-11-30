@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.0';
+var VERSAO = '1.1';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -74,6 +74,8 @@ function doGet(e) {
   if (q.a === 'status') return json_(status_());
   if (q.a === 'aviso') { try { avisoCancelamento_(String(q.ids || '')); } catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); } return json_({ ok: true }); }
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
+  if (q.a === 'info') return json_(infoSessao_(q.t));
+  if (q.a === 'resp') return json_(responder(q.t, q.r, q.obs));
   if (q.t) return paginaSessao_(q.t, q.r);
   return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
 }
@@ -111,6 +113,17 @@ function responder(token, acao, recado) {
       emailAvisoClinica_(ctx, pac, x, a.status, recado), true);
   }
   return { ok: true, status: a.status, titulo: tituloFeito_(a.status), msg: textoFeito_(a.status, quando) };
+}
+
+/* Dados da sessão para a página de confirmação que fica no site da clínica (r.html). */
+function infoSessao_(token) {
+  var alvo = abrir_(token);
+  if (!alvo.ok) return { ok: false, titulo: alvo.titulo, msg: alvo.msg };
+  var ctx = contexto_(), x = { sala: alvo.sala, ev: alvo.ev, p: priv_(alvo.ev) }, q = quando_(x), c = ctx.clinica;
+  return {
+    ok: true, clinica: { nome: c.nome, telefone: c.telefone || '', instagram: c.instagram || '' },
+    sessao: { semana: q.semana, data: q.data, hora: q.hora, duracao: q.duracao, paciente: x.p.patientName || '', profissionais: profs_(x), sala: alvo.ev.location || '', endereco: c.endereco || '', status: x.p.conf || '' }
+  };
 }
 
 /* Chamado pelo sistema logo ANTES de a clínica cancelar sessões: avisa o responsável. */
@@ -609,6 +622,8 @@ function assina_(txt) {
 function link_(x, acao, exemplo) {
   if (exemplo) return CONFIG.URL + '?a=exemplo';
   var base = x.sala.key + '.' + x.ev.id;
+  var m = (CONFIG.URL.match(/\/macros\/s\/([\w-]+)\/exec/) || [])[1];
+  if (CONFIG.SITE && m) return CONFIG.SITE + '/r.html?m=' + m + '&t=' + encodeURIComponent(base + '.' + assina_(base)) + '&r=' + acao;
   return CONFIG.URL + '?t=' + encodeURIComponent(base + '.' + assina_(base)) + '&r=' + acao;
 }
 function abrir_(token) {

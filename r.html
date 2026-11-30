@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Sua sessão · Espaço LivreMente</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#172233}
+.top{background:#14284b;color:#fff;padding:18px 20px}.top .in{max-width:560px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.top img{width:46px;height:46px;border-radius:50%;background:#fff}.top b{font:700 18px Georgia,serif;display:block}.top span{color:#b9c6dc;font-size:13px}
+main{max-width:560px;margin:0 auto;padding:18px 14px 40px}.card{background:#fff;border:1px solid #e1e7ee;border-radius:14px;padding:20px;margin-bottom:14px}
+.k{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#2453a6;font-weight:700}.big{font-size:24px;font-weight:700;color:#14284b;margin:2px 0 8px}
+dl{display:grid;grid-template-columns:96px 1fr;gap:6px 10px;margin:8px 0 0}dt{color:#5f6d80;font-size:13px;padding-top:2px}dd{margin:0}
+.st{margin-top:14px;padding:10px 14px;border-radius:8px;font-weight:700;font-size:14px;background:#e8eef8;color:#2453a6}.st-confirmada{background:#e7f4ec;color:#1f7a4d}.st-cancelou,.st-nao_vem{background:#fdecea;color:#b3261e}.st-reagendar{background:#fff4e0;color:#8a5a00}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}.tab{flex:1;min-width:0;border:1px solid #cdd7e2;background:#fff;border-radius:8px;padding:10px;font-weight:600;font-size:14px;font-family:inherit;color:#14284b;cursor:pointer}
+.tab.on{background:#14284b;border-color:#14284b;color:#fff}.txt{color:#5f6d80;margin:12px 0}label{display:block;font-size:13px;color:#5f6d80;margin-bottom:4px}
+textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;padding:10px;font:inherit;margin-bottom:12px}
+.go{width:100%;border:0;border-radius:10px;padding:14px;font-weight:700;font-size:16px;font-family:inherit;color:#fff;cursor:pointer}.go.g{background:#1f7a4d}.go.n{background:#14284b}.go.r{background:#b3261e}.go:disabled{opacity:.6}
+.done b{display:block;font-size:20px;color:#14284b;margin-bottom:6px}.done.ok b{color:#1f7a4d}.done p{margin:0;color:#5f6d80}.err{color:#b3261e}
+.foot{text-align:center;color:#8a96a6;font-size:12px;margin-top:18px}
+</style></head><body>
+<div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b id="cn">Espaço LivreMente Terapias</b><span>Confirmação de sessão</span></div></div></div>
+<main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
+<script>
+(function () {
+  var Q = new URLSearchParams(location.search), M = Q.get('m') || '', T = Q.get('t') || '', A = Q.get('r') || 'confirmar';
+  var BASE = /^[\w-]+$/.test(M) ? 'https://script.google.com/macros/s/' + M + '/exec' : '';
+  var INFO = {
+    confirmar: ['Toque no botão para confirmar a presença.', 'Confirmar presença', 'g'],
+    reagendar: ['A recepção vai entrar em contato para combinar um novo horário. Se quiser, diga os dias e horários que ficam melhores.', 'Pedir reagendamento', 'n'],
+    cancelar: ['Vamos registrar o cancelamento desta sessão. As outras sessões continuam marcadas.', 'Cancelar esta sessão', 'r']
+  };
+  var ABA = { confirmar: 'Confirmar', reagendar: 'Reagendar', cancelar: 'Cancelar' };
+  var STT = { confirmada: 'Presença confirmada', reagendar: 'Pedido de reagendamento enviado', cancelou: 'Cancelamento registrado', nao_vem: 'A clínica registrou que não vai comparecer' };
+  if (!INFO[A]) A = 'confirmar';
+  var m = document.getElementById('m');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function msg(t, p) { m.innerHTML = '<div class="card"><div class="done"><b>' + esc(t) + '</b><p>' + esc(p) + '</p></div></div>'; }
+  function chamar(qs) {
+    return fetch(BASE + '?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); });
+  }
+  if (!BASE || !T) { msg('Link incompleto', 'Use o botão do e-mail mais recente ou fale com a clínica.'); return; }
+  chamar('a=info&t=' + encodeURIComponent(T)).then(function (d) {
+    if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
+    var c = d.clinica, s = d.sessao;
+    document.getElementById('cn').textContent = c.nome;
+    var h = '<div class="card"><div class="k">' + esc(s.semana) + '</div><div class="big">' + esc(s.data) + ' · ' + esc(s.hora) + '</div><dl>' +
+      '<dt>Paciente</dt><dd>' + esc(s.paciente) + '</dd><dt>Duração</dt><dd>' + s.duracao + ' minutos</dd>' +
+      '<dt>' + (s.profissionais.length > 1 ? 'Profissionais' : 'Profissional') + '</dt><dd>' + s.profissionais.map(esc).join('<br>') + '</dd>' +
+      '<dt>Sala</dt><dd>' + esc(s.sala) + '</dd>' + (s.endereco ? '<dt>Endereço</dt><dd>' + esc(s.endereco) + '</dd>' : '') + '</dl>' +
+      (STT[s.status] ? '<div class="st st-' + esc(s.status) + '">' + esc(STT[s.status]) + '</div>' : '') + '</div>' +
+      '<div class="card" id="acao"><div class="tabs">' + Object.keys(INFO).map(function (k) { return '<button type="button" class="tab" data-a="' + k + '">' + ABA[k] + '</button>'; }).join('') + '</div>' +
+      '<p class="txt" id="txt"></p><div id="rec"><label for="obs">Quer deixar um recado? (opcional)</label><textarea id="obs" maxlength="500" placeholder="Ex.: na quinta à tarde fica melhor pra gente."></textarea></div>' +
+      '<button type="button" class="go" id="go"></button><div id="res"></div></div>' +
+      '<div class="foot">' + esc([c.telefone, c.instagram].filter(String).join(' · ')) + '</div>';
+    m.innerHTML = h;
+    function show(a) {
+      A = a;
+      [].forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('on', b.dataset.a === a); });
+      document.getElementById('txt').textContent = INFO[a][0];
+      var g = document.getElementById('go'); g.textContent = INFO[a][1]; g.className = 'go ' + INFO[a][2];
+      document.getElementById('rec').style.display = a === 'confirmar' ? 'none' : 'block';
+    }
+    [].forEach.call(document.querySelectorAll('.tab'), function (b) { b.onclick = function () { show(b.dataset.a); }; });
+    document.getElementById('go').onclick = function () {
+      var g = this; g.disabled = true; g.textContent = 'Enviando...';
+      chamar('a=resp&t=' + encodeURIComponent(T) + '&r=' + A + '&obs=' + encodeURIComponent(document.getElementById('obs').value.slice(0, 500))).then(function (r) {
+        document.getElementById('acao').innerHTML = '<div class="done ' + (r.ok ? 'ok' : 'bad') + '"><b>' + esc(r.titulo) + '</b><p>' + esc(r.msg) + '</p></div>';
+      }).catch(function () {
+        g.disabled = false; show(A);
+        document.getElementById('res').innerHTML = '<p class="err">Não deu certo agora. Tente de novo em instantes.</p>';
+      });
+    };
+    show(A);
+  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); });
+})();
+</script></body></html>
