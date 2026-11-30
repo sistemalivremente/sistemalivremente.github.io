@@ -225,7 +225,7 @@ ol.steps{margin:0 0 10px;padding-left:22px}ol.steps li{margin-bottom:12px;paddin
 .sec-title{font-size:.8rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin:22px 0 10px;display:flex;align-items:center;gap:8px}
 
 /* ---------- janelas ---------- */
-.overlay{position:fixed;inset:0;background:rgba(13,35,67,.5);display:grid;place-items:center;padding:16px;z-index:50;overflow:auto;animation:fi .15s}
+.overlay{position:fixed;inset:0;height:100vh;height:100dvh;background:rgba(13,35,67,.5);display:grid;place-items:center;padding:16px;z-index:50;overflow:auto;animation:fi .15s}
 @keyframes fi{from{opacity:0}}
 .modal{background:#fff;border-radius:18px;max-width:600px;width:100%;box-shadow:var(--shadow-lg);max-height:94vh;display:flex;flex-direction:column}
 .modal.wide{max-width:760px}
@@ -280,7 +280,8 @@ pre.cfg{background:var(--navy-2);color:#e7eef8;padding:14px;border-radius:12px;o
   .tbl tr{border-bottom:1px solid var(--line);padding:10px 14px}
   .tbl td{border:0;padding:2px 0}
   .tbl td.hide-m{display:none}
-  .modal{max-height:100vh;border-radius:16px}
+  .modal{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);border-radius:16px}
+  .modal .mf{position:sticky;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
   .overlay{padding:8px;align-items:end}
   .kv{grid-template-columns:1fr;gap:2px}
   .kv dd{margin-bottom:8px}
@@ -295,12 +296,12 @@ pre.cfg{background:var(--navy-2);color:#e7eef8;padding:14px;border-radius:12px;o
 <body>
 <div id="root"></div>
 <div id="toast" class="toast hidden"></div>
-<script>window.LM_VERSAO = { numero: '1.9', data: '30/11/2026' };</script>
-<script src="config.js?v=1.9"></script>
-<script src="core.js?v=1.9"></script>
-<script src="anam-form.js?v=1.9"></script>
-<script src="docs.js?v=1.9"></script>
-<script src="app.js?v=1.9"></script>
+<script>window.LM_VERSAO = { numero: '1.9.2', data: '30/11/2026' };</script>
+<script src="config.js?v=1.9.2"></script>
+<script src="core.js?v=1.9.2"></script>
+<script src="anam-form.js?v=1.9.2"></script>
+<script src="docs.js?v=1.9.2"></script>
+<script src="app.js?v=1.9.2"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>

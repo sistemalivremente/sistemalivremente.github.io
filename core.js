@@ -496,6 +496,8 @@
     if (email1 && email1 === email2) throw new Error('Os dois e-mails são iguais.');
     const aceita = (email1 || email2) && (input.aceita_email === true || input.aceita_email === '1' || input.aceita_email === 'sim');
     if ((email1 || email2) && !aceita) throw new Error('Marque que o responsável aceita receber e-mails da clínica.');
+    const fone = phoneProblem(input.telefone);
+    if (fone) throw new Error(fone);
     const base = {
       email1, email2, aceita_email: aceita ? 'sim' : '',
       nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
@@ -738,12 +740,25 @@
     return true;
   }
   /* Link do WhatsApp com a mensagem pronta. Devolve null se o número não der pra usar. */
+  /* Número pro WhatsApp. Aceita qualquer DDD; com + na frente, aceita número de outro país.
+     Se tiver mais de um telefone no campo ("(21) 9... / (24) 9..."), usa o primeiro. */
   function waNumber(phone) {
-    let d = String(phone || '').replace(/\D/g, '');
+    const first = String(phone || '').split(/\s*(?:\/|,|;|\bou\b|\be\b)\s*/i).find(x => /\d/.test(x)) || '';
+    let d = first.replace(/\D/g, '');
+    if (/^\s*\+/.test(first) && !d.startsWith('55')) return d.length >= 8 && d.length <= 15 ? d : null;
     if (d.startsWith('00')) d = d.slice(2);
     if (d.startsWith('0')) d = d.replace(/^0+/, '');
     if (d.length === 10 || d.length === 11) d = '55' + d;
     return (d.startsWith('55') && (d.length === 12 || d.length === 13)) ? d : null;
+  }
+  /* Telefone sem DDD não serve pro WhatsApp: avisa na hora de salvar. */
+  function phoneProblem(phone) {
+    const v = String(phone || '').trim();
+    if (!v) return '';
+    if (waNumber(v)) return '';
+    const d = v.replace(/\D/g, '');
+    if (d.length === 8 || d.length === 9) return 'Coloque o DDD no telefone. Ex.: (21) 99999-9999 ou (24) 98888-7777.';
+    return 'Confira o telefone. Use o DDD e o número, ex.: (21) 99999-9999. Número de outro país: comece com + e o código do país.';
   }
   function waLink(phone, text) {
     const n = waNumber(phone);
@@ -1183,7 +1198,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, listUpcoming, setConfirmation, waLink, waNumber, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF,

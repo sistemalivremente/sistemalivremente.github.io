@@ -475,7 +475,7 @@
       </fieldset>
       <fieldset class="fs"><legend>Responsável e contato</legend>
         <div class="grid2"><div class="field"><label>Responsável</label><input name="responsavel" value="${esc(p.responsavel || '')}"></div>
-          <div class="field"><label>Telefone (WhatsApp)</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(21) 99999-9999"></div></div>
+          <div class="field"><label>Telefone (WhatsApp)</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(DDD) 99999-9999"><div class="fine">Sempre com DDD. De outro país, comece com +.</div></div></div>
         <div class="grid2"><div class="field"><label>E-mail 1</label><input type="email" name="email1" value="${esc(p.email1 || '')}" autocomplete="off" placeholder="responsavel@email.com"></div>
           <div class="field"><label>E-mail 2 (opcional)</label><input type="email" name="email2" value="${esc(p.email2 || '')}" autocomplete="off"></div></div>
         <label class="check"><input type="checkbox" name="aceita_email" value="1" ${p.aceita_email === 'sim' ? 'checked' : ''}> O responsável aceita receber e-mails e mensagens da clínica (agendamento, lembretes e documentos)</label>
@@ -859,7 +859,7 @@
   /* ---------- confirmações ---------- */
   const dayLabel = d => d === LM.today() ? 'Hoje' : d === LM.localParts(Date.now() + 86400000).date ? 'Amanhã' : fmtDate(d);
   async function viewConfirmacoes() {
-    await ensurePatients();
+    await ensurePatients(true);   // sempre fresco: o telefone pode ter mudado em outro aparelho
     await loadClinic().catch(() => {});
     S.confHours = S.confHours || 48;
     const items = await LM.listUpcoming(S.G, cfg, S.confHours);
