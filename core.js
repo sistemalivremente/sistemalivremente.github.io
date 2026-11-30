@@ -728,13 +728,14 @@
     return n ? 'https://wa.me/' + n + '?text=' + encodeURIComponent(text) : null;
   }
 
-  async function cancelAppointment(G, cfg, appt, wholeSeries) {
+  async function cancelAppointment(G, cfg, appt, wholeSeries, beforeDelete) {
     const roomCal = cfg.ROOMS[appt.roomKey];
     let targets = [{ eventId: appt.eventId, cals: (appt.therapists || []).map(t => t.calId) }];
     if (wholeSeries && appt.seriesId) {
       const evs = await G.listEvents(roomCal, appt.start, localISO(msOf(appt.start) + 400 * DAY), { privateExtendedProperty: 'seriesId=' + appt.seriesId });
       targets = evs.map(e => ({ eventId: e.id, cals: therOf(propsOf(e)).map(t => t.calId) }));
     }
+    if (beforeDelete) { try { await beforeDelete(targets.map(t => appt.roomKey + '.' + t.eventId)); } catch (e) { /* o aviso nunca impede o cancelamento */ } }
     for (const t of targets) {
       for (const c of t.cals) if (c) await G.deleteEvent(c, t.eventId);
       await G.deleteEvent(roomCal, t.eventId);

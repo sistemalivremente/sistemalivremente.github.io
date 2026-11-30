@@ -72,6 +72,7 @@ function doGet(e) {
     return json_({ ok: true });
   }
   if (q.a === 'status') return json_(status_());
+  if (q.a === 'aviso') { try { avisoCancelamento_(String(q.ids || '')); } catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); } return json_({ ok: true }); }
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
   if (q.t) return paginaSessao_(q.t, q.r);
   return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
@@ -110,6 +111,36 @@ function responder(token, acao, recado) {
       emailAvisoClinica_(ctx, pac, x, a.status, recado), true);
   }
   return { ok: true, status: a.status, titulo: tituloFeito_(a.status), msg: textoFeito_(a.status, quando) };
+}
+
+/* Chamado pelo sistema logo ANTES de a clínica cancelar sessões: avisa o responsável. */
+function avisoCancelamento_(ids) {
+  var lista = ids.split(',').slice(0, 60);
+  var cache = CacheService.getScriptCache();
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return;
+  try {
+    var ctx = contexto_(), grupos = {}, ordem = [], agora = Date.now();
+    lista.forEach(function (id) {
+      var partes = id.split('.');
+      if (partes.length !== 2 || !CONFIG.ROOMS[partes[0]] || cache.get('av' + partes[1])) return;
+      var ev;
+      try { ev = Calendar.Events.get(CONFIG.ROOMS[partes[0]], partes[1]); } catch (e) { return; }
+      if (!ev || ev.status === 'cancelled' || !ev.start || !ev.start.dateTime || Date.parse(ev.end.dateTime) < agora) return;
+      var p = priv_(ev);
+      if (!/^\d{4}-/.test(p.mailSent || '') || p.conf === 'cancelou') return;   // só avisa quem recebeu o agendamento e não cancelou sozinho
+      cache.put('av' + partes[1], '1', 21600);
+      var k = (p.seriesId || ev.id) + '|' + p.patientId;
+      if (!grupos[k]) { grupos[k] = []; ordem.push(k); }
+      grupos[k].push({ sala: { key: partes[0], cal: CONFIG.ROOMS[partes[0]] }, ev: ev, p: p });
+    });
+    for (var i = 0; i < ordem.length; i++) {
+      var g = grupos[ordem[i]].sort(porInicio_);
+      var pac = paciente_(ctx, g[0].p.patientId), para = destinatarios_(pac);
+      if (!para.length || MailApp.getRemainingDailyQuota() < para.length) continue;
+      enviar_(ctx, para, assuntoCancelada_(g), emailCancelada_(ctx, pac, g));
+    }
+  } finally { lock.releaseLock(); }
 }
 
 /* ---------------------------------------------------------------- rotina (a cada 10 min) */
@@ -244,6 +275,18 @@ function emailResposta_(ctx, pac, x, status) {
   return moldura_(ctx, tituloFeito_(status), h);
 }
 
+function assuntoCancelada_(g) {
+  var q = quando_(g[0]);
+  return g.length > 1 ? 'Sessões canceladas de ' + (g[0].p.patientName || 'paciente') + ' · a partir de ' + q.curto : 'Sessão cancelada: ' + q.diaCurto + ' às ' + q.hora + ' · Espaço LivreMente';
+}
+function emailCancelada_(ctx, pac, g) {
+  var h = '<p style="margin:0 0 14px">' + ola_(pac) + '</p>';
+  h += '<p style="margin:0 0 18px">' + (g.length > 1 ? 'Precisamos cancelar as sessões abaixo.' : 'Precisamos cancelar a sessão abaixo.') + ' Pedimos desculpas pelo transtorno. Se for remarcada, você recebe um novo aviso com o novo horário.</p>';
+  h += g.length > 1 ? tabelaSerie_(g) : cartaoSessao_(ctx, g[0], false, false, 'clinica');
+  h += '<p style="margin:18px 0 0;color:' + COR.cinza + ';font-size:13px">Se você tinha adicionado a sessão à sua agenda, pode apagar o evento por lá. Qualquer dúvida, é só responder este e-mail ou chamar a gente no WhatsApp.</p>';
+  return moldura_(ctx, g.length > 1 ? 'Sessões canceladas' : 'Sessão cancelada', h);
+}
+
 function emailAvisoClinica_(ctx, pac, x, status, recado) {
   var q = quando_(x);
   var h = '<p style="margin:0 0 14px"><b>' + esc_(x.p.patientName || 'Paciente') + '</b> ' + (status === 'cancelou' ? 'cancelou' : 'pediu para reagendar') + ' a sessão de ' + esc_(q.longo) + ' pelo e-mail.</p>';
@@ -278,7 +321,7 @@ function cartaoSessao_(ctx, x, comBotoes, exemplo, statusFinal) {
     h += '<tr><td style="padding:6px 20px 18px"><div style="background:#e7f4ec;color:' + COR.verde + ';border-radius:8px;padding:10px 14px;font-weight:700;font-size:14px">✓ Presença já confirmada</div>';
     h += '<div style="font-size:13px;margin-top:10px;color:' + COR.cinza + '">Precisa mudar? <a href="' + link_(x, 'reagendar', exemplo) + '" style="color:' + COR.azul + '">Reagendar</a> · <a href="' + link_(x, 'cancelar', exemplo) + '" style="color:' + COR.azul + '">Cancelar</a></div></td></tr>';
   } else if (statusFinal) {
-    var cores = { confirmada: ['#e7f4ec', COR.verde, '✓ Presença confirmada'], reagendar: ['#fff4e0', '#8a5a00', 'Pedido de reagendamento recebido'], cancelou: ['#fdecea', COR.vermelho, 'Cancelamento registrado'] }[statusFinal];
+    var cores = { confirmada: ['#e7f4ec', COR.verde, '✓ Presença confirmada'], reagendar: ['#fff4e0', '#8a5a00', 'Pedido de reagendamento recebido'], cancelou: ['#fdecea', COR.vermelho, 'Cancelamento registrado'], clinica: ['#fdecea', COR.vermelho, 'Sessão cancelada pela clínica'] }[statusFinal];
     h += '<tr><td style="padding:6px 20px 18px"><div style="background:' + cores[0] + ';color:' + cores[1] + ';border-radius:8px;padding:10px 14px;font-weight:700;font-size:14px">' + cores[2] + '</div></td></tr>';
   } else if (comBotoes) {
     h += '<tr><td style="padding:10px 20px 20px">' + botoes_(x, exemplo) + '</td></tr>';

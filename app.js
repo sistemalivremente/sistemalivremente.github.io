@@ -528,6 +528,13 @@
       if (pat && pat.aceita_email === 'sim' && pat.email1) toast('Sessão marcada. O e-mail de aviso sai em instantes para ' + pat.email1 + '.');
     }).catch(() => {});
   }
+  async function avisoMail(ids) {
+    const c = await loadClinic();
+    if (!c.emailUrl || !SCRIPT_RE.test(c.emailUrl) || !ids.length) return;
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 12000);
+    try { await fetch(c.emailUrl + '?a=aviso&ids=' + encodeURIComponent(ids.join(',')), { mode: 'no-cors', signal: ctl.signal }); }
+    finally { clearTimeout(t); }
+  }
   async function mailStatus(url) {
     if (!url) return null;
     try { const r = await fetch(url + '?a=status', { cache: 'no-store' }); return await r.json(); }
@@ -1035,7 +1042,7 @@
       const a = S.items[Number(el.dataset.i)];
       if (!confirm(el.dataset.all === '1' ? 'Cancelar esta sessão e as próximas da série?' : 'Cancelar esta sessão?')) return;
       el.disabled = true;
-      const n = await LM.cancelAppointment(S.G, cfg, a, el.dataset.all === '1');
+      const n = await LM.cancelAppointment(S.G, cfg, a, el.dataset.all === '1', avisoMail);
       closeModal(); toast(n > 1 ? n + ' sessões canceladas.' : 'Sessão cancelada.'); return viewAgenda();
     },
     'del-pac': el => delPac(el),
@@ -1070,7 +1077,7 @@
       const a = S.conf[Number(el.dataset.i)];
       if (!confirm('Cancelar a sessão de ' + a.patientName + '? Isso apaga a sessão da agenda.')) return;
       el.disabled = true;
-      await LM.cancelAppointment(S.G, cfg, a, false);
+      await LM.cancelAppointment(S.G, cfg, a, false, avisoMail);
       toast('Sessão cancelada.'); return viewConfirmacoes();
     },
     'new-pac': () => patForm(null),
