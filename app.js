@@ -146,7 +146,7 @@
     if (S.role.mode === 'staff') {
       const n = [['agenda', 'Agenda'], ['confirmacoes', 'Confirmações'], ['pacientes', 'Pacientes']];
       if (isAdmin() || (S.role.person && S.role.person.atende)) n.push(['evolucoes', 'Evoluções']);
-      n.push(['equipe', 'Equipe']);
+      if (isAdmin() || S.role.perfil === 'gerente') n.push(['equipe', 'Equipe']);
       return n;
     }
     if (S.role.mode === 'terapeuta') return [['minha', 'Minha agenda'], ['evolucoes', 'Evoluções'], ['salas', 'Salas livres']];
@@ -195,6 +195,8 @@
     if (LM.isOwner(cfg, S.user.email)) LM.syncAccess(S.G, cfg, S.user.email).then(r => { if (S.view === 'equipe') viewEquipe(); }).catch(() => {});
   }
   function go(view) {
+    const ok = navItems().map(x => x[0]).concat(['setup']);
+    if (S.role && S.role.mode !== 'setup' && !ok.includes(view)) view = (navItems()[0] || ['agenda'])[0];
     S.view = view;
     shell('<div class="loading"><span class="spin"></span>Carregando...</div>');
     const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes, confirmacoes: viewConfirmacoes }[view];
@@ -660,8 +662,9 @@
       ${isAdmin() ? `<div class="card pad" style="margin-top:16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h3 style="margin:0 0 4px">E-mails automáticos</h3><div class="fine" id="mailsum">Carregando...</div></div><button class="btn" data-act="mail-setup">Configurar</button></div>` : ''}
       <div class="card pad" style="margin-top:16px"><h3>O que cada perfil vê</h3><dl class="kv">
         <dt>Administrador</dt><dd>Tudo, inclusive cadastrar pessoas e ler as evoluções de todos.</dd>
-        <dt>Gerente</dt><dd>Agenda, pacientes e equipe (só leitura da equipe). Não vê evoluções.</dd>
-        <dt>Recepção</dt><dd>Agenda e cadastro de pacientes. Não vê evoluções.</dd>
+        <dt>Gerente</dt><dd>Agenda, confirmações, pacientes e equipe (só leitura da equipe). Não vê evoluções.</dd>
+        <dt>Atende pacientes</dt><dd>Quem não é terapeuta mas tem "Também atende" marcado ganha agenda e evoluções próprias, e só vê as próprias.</dd>
+        <dt>Recepção</dt><dd>Agenda, confirmações e cadastro de pacientes. Não vê equipe nem evoluções.</dd>
         <dt>Terapeuta</dt><dd>A própria agenda, as salas livres e as próprias evoluções. Não vê responsável, telefone nem forma de pagamento.</dd></dl></div>`);
     if (isAdmin()) loadClinic().then(c => mailStatus(c.emailUrl).then(st => { const el = document.getElementById('mailsum'); if (el) el.innerHTML = mailSummary(c.emailUrl, st); }));
     if (isAdmin()) loadClinic().then(c => { const el = document.getElementById('clinicsum'); if (el) el.innerHTML = `${esc(c.nome)} · ${c.cnpj ? 'CNPJ ' + esc(c.cnpj) : '<span style="color:var(--red)">CNPJ não preenchido (sai nos documentos)</span>'}<br>${esc(c.endereco)}`; });
@@ -691,7 +694,7 @@
       <div class="field"><label>E-mail Google da pessoa <span class="req">*</span></label><input type="email" name="email" value="${esc(s.email || '')}" ${s.email ? 'readonly' : ''} required autocomplete="off"></div>
       <div class="field"><label>Nome <span class="req">*</span></label><input name="nome" value="${esc(s.nome || '')}" required autocomplete="off"></div>
       <div class="grid2">
-        <div class="field"><label>Perfil <span class="req">*</span></label><select name="perfil" data-change="perfil" required ${self ? 'disabled' : ''}>
+        <div class="field"><label>Perfil <span class="req">*</span></label><select name="perfil" data-change="perfil" data-prev="${esc(s.perfil || '')}" required ${self ? 'disabled' : ''}>
           <option value="" disabled ${s.perfil ? '' : 'selected'} hidden>Selecione o perfil</option>
           ${LM.PROFILES.map(p => `<option value="${p}" ${s.perfil === p ? 'selected' : ''}>${LM.PROFILE_LABEL[p]}</option>`).join('')}</select>
           ${self ? `<input type="hidden" name="perfil" value="${esc(s.perfil)}"><div class="fine">Seu próprio perfil só outro administrador muda.</div>` : ''}</div>
@@ -706,7 +709,12 @@
   }
   function syncPerfil() {
     const sel = document.querySelector('select[name=perfil]'), w = document.getElementById('atendewrap');
-    if (sel && w) w.classList.toggle('hidden', sel.value === 'terapeuta');
+    if (!sel || !w) return;
+    const box = w.querySelector('input[name=atende]');
+    // saiu de terapeuta: começa desmarcado, pra não levar agenda e evoluções sem querer
+    if (sel.dataset.prev === 'terapeuta' && sel.value !== 'terapeuta' && box) box.checked = false;
+    sel.dataset.prev = sel.value;
+    w.classList.toggle('hidden', sel.value === 'terapeuta');
   }
   function failureHtml(failed) {
     const sheetUrl = id => `https://docs.google.com/spreadsheets/d/${id}`;
