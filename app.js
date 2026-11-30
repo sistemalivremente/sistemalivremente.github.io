@@ -1203,19 +1203,38 @@
   }
 
   /* ---------- anamnese ---------- */
+  function anamRows(list, comps, q) {
+    const n = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const f = list.filter(e => !q || n(e.paciente_nome).includes(n(q)));
+    if (!f.length) return `<div class="empty">${q ? 'Nenhuma anamnese com esse nome.' : 'Nenhuma anamnese registrada.'}</div>`;
+    return `<table class="tbl"><thead><tr><th>Paciente</th><th>Data</th><th>Área</th><th></th></tr></thead><tbody>${f.map(e => {
+      const d = LM.anamneseData(e), nc = comps.filter(c => c.referente_a === e.id).length;
+      return `<tr class="click" data-act="anam-view" data-id="${esc(e.id)}"><td><div class="n">${esc(e.paciente_nome)}</div><div class="s">${e.nascimento ? age(e.nascimento) : ''}</div></td><td>${br(e.data_atendimento)}</td>
+        <td>${d.origem === window.LM_ANAM.ORIGEM_RESP ? '<span class="chip violet">Do responsável</span>' : d.area ? esc((window.LMDocs.AREAS[d.area] || [d.area])[0]) : '<span class="muted">-</span>'}</td><td style="text-align:right">${nc ? `<span class="chip gray">+${nc} complemento${nc > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
+    }).join('')}</tbody></table>`;
+  }
   function anamList() {
     const list = S.evo.list.filter(e => e.tipo === 'anamnese').sort((a, b) => b.criado_em.localeCompare(a.criado_em));
     const comps = S.evo.list.filter(e => e.tipo === 'complemento');
+    const t = S.evo.t;
+    /* pacientes da agenda desse profissional que ainda não têm anamnese (feita por ele ou encaminhada) */
+    LM.professionalPatients(S.G, t.calId).then(pats => {
+      const el = document.getElementById('ansem'); if (!el || S.evoTab !== 'anam' || S.evo.t !== t) return;
+      const com = new Set(list.map(e => e.paciente_id));
+      const sem = pats.filter(p => !com.has(p.id));
+      el.innerHTML = sem.length ? `<div class="items">${sem.map(p => `<div class="card item"><div class="g"><b>${esc(p.nome)}</b><div class="s">${p.nascimento ? age(p.nascimento) : 'Paciente da agenda'}</div></div>
+        ${S.evo.own ? `<button class="btn primary small" data-act="anam-new" data-p="${esc(p.id)}">Fazer anamnese</button>` : ''}</div>`).join('')}</div>` : '<div class="card empty">Todos os pacientes da agenda já têm anamnese.</div>';
+    }).catch(() => { const el = document.getElementById('ansem'); if (el) el.innerHTML = '<div class="card empty">Não consegui ler a agenda agora.</div>'; });
     return `<div class="toolbar">${S.evo.own ? `<button class="btn primary" data-act="anam-new">${ic('plus')}Nova anamnese</button>` : ''}<span class="sp"></span>
         <span class="fine">Ficha em branco:</span><button class="btn small" data-act="anam-blank" data-f="pdf">PDF</button><button class="btn small" data-act="anam-blank" data-f="word">Word</button></div>
-      <div class="card">${list.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>Data</th><th>Área</th><th></th></tr></thead><tbody>${list.map(e => {
-        const d = LM.anamneseData(e), nc = comps.filter(c => c.referente_a === e.id).length;
-        return `<tr class="click" data-act="anam-view" data-id="${esc(e.id)}"><td><div class="n">${esc(e.paciente_nome)}</div><div class="s">${e.nascimento ? age(e.nascimento) : ''}</div></td><td>${br(e.data_atendimento)}</td>
-          <td>${d.origem === window.LM_ANAM.ORIGEM_RESP ? '<span class="chip violet">Do responsável</span>' : d.area ? esc((window.LMDocs.AREAS[d.area] || [d.area])[0]) : '<span class="muted">-</span>'}</td><td style="text-align:right">${nc ? `<span class="chip gray">+${nc} complemento${nc > 1 ? 's' : ''}</span>` : ''}</td></tr>`;
-      }).join('')}</tbody></table>` : '<div class="empty">Nenhuma anamnese registrada.</div>'}</div>
-      <p class="fine" style="margin-top:10px">A anamnese fica junto das evoluções do profissional: só ele e os administradores conseguem abrir.</p>`;
+      <div class="sec-title">Pendentes <span class="fine" style="font-weight:400;text-transform:none;letter-spacing:0">pacientes da agenda sem anamnese</span></div>
+      <div id="ansem"><div class="card empty"><span class="spin"></span></div></div>
+      <div class="sec-title">Registradas</div>
+      <div class="toolbar"><input type="search" placeholder="Buscar paciente" data-input="ansearch"></div>
+      <div class="card" id="anlist">${anamRows(list, comps, '')}</div>
+      <p class="fine" style="margin-top:10px">A anamnese fica junto das evoluções do profissional: só ele e os administradores conseguem abrir.${isAdmin() ? ' A ficha preenchida pelo responsável aparece aqui depois que você encaminha (em Pacientes, no cadastro, "Ver respostas e encaminhar").' : ''}</p>`;
   }
-  async function anamForm() {
+  async function anamForm(pid) {
     const t = S.evo.t;
     const pats = await LM.professionalPatients(S.G, t.calId);
     if (!pats.length) return modal('Nova anamnese', '<div class="note warn">Nenhum paciente na sua agenda ainda. A anamnese é feita para pacientes agendados com você.</div>', '<button class="btn" data-act="close">Fechar</button>');
@@ -1231,7 +1250,7 @@
       ${sec.marcos ? `<table class="tbl" style="margin-bottom:12px"><thead><tr><th>Com que idade</th><th style="width:28%">Idade</th><th>Observação</th></tr></thead><tbody>${sec.marcos.map((m, i) => `<tr><td>${esc(m)}</td><td><input name="m_${i}_idade" placeholder="ex.: 1a 2m"></td><td><input name="m_${i}_obs"></td></tr>`).join('')}</tbody></table>` : ''}
       ${sec.f.length > 2 && sec.f.every(x => !x[2]) ? `<div class="grid2">${sec.f.map(field).join('')}</div>` : sec.f.map(field).join('')}</fieldset>`).join('');
     modal('Nova anamnese', `
-      <div class="grid2"><div class="field"><label>Paciente <span class="req">*</span></label><select name="pac" required><option value="" disabled selected hidden>Selecione o paciente</option>${pats.map(p => `<option value="${esc(p.id)}">${esc(p.nome)}</option>`).join('')}</select></div>
+      <div class="grid2"><div class="field"><label>Paciente <span class="req">*</span></label><select name="pac" required><option value="" disabled ${pid ? '' : 'selected'} hidden>Selecione o paciente</option>${pats.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.nome)}</option>`).join('')}</select></div>
         <div class="field"><label>Data</label><input type="date" name="data" value="${LM.today()}"></div></div>
       ${secs}
       <fieldset class="fs"><legend>Módulo da área</legend>
@@ -1412,7 +1431,7 @@
     'doc-evo': el => makeDoc('evo', el.dataset.f, el.dataset.id),
     'doc-anam': el => makeDoc('anam', el.dataset.f, el.dataset.id),
     'anam-blank': el => makeDoc('anam', el.dataset.f, null),
-    'anam-new': () => anamForm(),
+    'anam-new': el => anamForm(el.dataset.p),
     'anam-view': el => anamView(el.dataset.id),
     'clinic-edit': () => clinicForm(),
     'evo-view': el => evoView(el.dataset.id),
@@ -1462,6 +1481,7 @@
       if (q && vis.length === 1) { sel.value = vis[0].value; CHANGES.patsel(sel); }
     },
     psearch: () => paintPatients(),
+    ansearch: el => { document.getElementById('anlist').innerHTML = anamRows(S.evo.list.filter(e => e.tipo === 'anamnese').sort((a, b) => b.criado_em.localeCompare(a.criado_em)), S.evo.list.filter(e => e.tipo === 'complemento'), el.value); },
     evsearch: el => {
       const regs = S.evo.list.filter(e => e.tipo === 'registro').sort((a, b) => (b.data_atendimento + b.inicio).localeCompare(a.data_atendimento + a.inicio));
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);

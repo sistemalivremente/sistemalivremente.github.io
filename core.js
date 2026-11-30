@@ -894,7 +894,7 @@
     await ensureHeaders(G, cfg, 'Pacientes', PAC_HEADERS);
     const cur = (await G.getValues(cfg.SHEET_ID, `Pacientes!A${patient._row}:${PAC_COL}${patient._row}`))[0] || [];
     if (toObj(PAC_HEADERS, cur).id !== patient.id) throw new Error('O cadastro mudou enquanto você olhava. Feche e abra de novo.');
-    const now = new Date().toISOString();
+    const now = new Date(Date.now()).toISOString();
     await G.updateValues(cfg.SHEET_ID, `Pacientes!${pacCol('anam_pedido')}${patient._row}:${pacCol('anam_pedido_por')}${patient._row}`, [[now, who]]);
     return now;
   }
@@ -904,7 +904,8 @@
     if (!isNaN(resp) && (isNaN(ped) || resp >= ped)) return { st: 'respondida', em: p.anam_respondida };
     if (isNaN(ped)) return { st: 'nenhum' };
     if (Date.now() - ped > ANAM_VALIDADE) return { st: 'vencido', em: p.anam_pedido };
-    const pronto = String(p.anam_link || '').includes('.' + ped + '.');
+    const env = Date.parse(String(p.anam_enviado || '').replace(/^sem-email\s*/, ''));
+    const pronto = !!p.anam_link && !isNaN(env) && env >= ped;
     return { st: pronto ? 'enviado' : 'gerando', em: p.anam_pedido, link: pronto ? p.anam_link : '', email: String(p.anam_enviado || '').startsWith('sem-email') ? '' : p.anam_enviado };
   }
   const ANAM_VALIDADE = 15 * DAY;

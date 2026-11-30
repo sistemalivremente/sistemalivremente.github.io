@@ -24,10 +24,11 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
 </style></head><body>
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b id="cn">Espaço LivreMente Terapias</b><span>Ficha de anamnese</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
-<script src="anam-form.js?v=1.9"></script>
+<script src="robo-id.js?v=1.9.3"></script>
+<script src="anam-form.js?v=1.9.3"></script>
 <script>
 (function () {
-  var Q = new URLSearchParams(location.search), M = Q.get('m') || '', T = Q.get('t') || '';
+  var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', T = Q.get('c') || Q.get('t') || '';
   var BASE = /^[\w-]+$/.test(M) ? 'https://script.google.com/macros/s/' + M + '/exec' : '';
   var F = window.LM_ANAM, m = document.getElementById('m'), KEY = 'lm-anam-' + T.slice(-24);
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }

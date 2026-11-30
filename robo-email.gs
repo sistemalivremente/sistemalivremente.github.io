@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.2';
+var VERSAO = '1.3';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -185,20 +185,37 @@ function gravaPaciente_(lp, campos) {
   // como texto: o Google não pode transformar a data em outro formato
   Object.keys(campos).forEach(function (k) { var c = lp.cab.indexOf(k); if (c >= 0) aba.getRange(lp.linha, c + 1).setNumberFormat('@').setValue(campos[k]); });
 }
-function linkAnam_(id, ms) {
-  var base = 'a.' + id + '.' + ms;
-  var m = (CONFIG.URL.match(/\/macros\/s\/([\w-]+)\/exec/) || [])[1] || '';
-  return CONFIG.SITE + '/a.html?m=' + m + '&t=' + encodeURIComponent(base + '.' + assina_(base));
+/* Link curto: um código aleatório de 10 letras, guardado no cadastro do paciente. Pedido novo troca o código. */
+function codigoAnam_() {
+  var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', out = '';
+  var b = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid() + Date.now());
+  for (var i = 0; i < 10; i++) out += abc.charAt(((b[i] % 256) + 256) % abc.length);
+  return out;
 }
+function linkAnam_(codigo) { return CONFIG.SITE + '/a.html?c=' + codigo; }
+function enviadoMs_(p) { return Date.parse(String(p.anam_enviado || '').replace(/^sem-email\s*/, '')); }
 function abrirAnam_(token) {
-  var partes = String(token || '').split('.');
+  token = String(token || '');
   var erro = { ok: false, titulo: 'Link inválido', msg: 'Esse link não é válido. Peça um novo link para a clínica.' };
-  if (partes.length !== 4 || partes[0] !== 'a' || !prop_('SEGREDO')) return erro;
-  if (assina_(partes.slice(0, 3).join('.')) !== partes[3]) return erro;
-  var lp = linhaPaciente_(partes[1]);
-  if (!lp) return erro;
-  var ms = Number(partes[2]);
-  if (Date.parse(lp.p.anam_pedido || '') !== ms) return { ok: false, titulo: 'Esse link foi trocado', msg: 'A clínica mandou um link mais novo. Use o do e-mail ou mensagem mais recente.' };
+  var lp = null, ms;
+  if (/^[A-Za-z0-9]{10}$/.test(token)) {
+    var v = pacientesAba_().getDataRange().getDisplayValues(), cab = v[0] || [], cl = cab.indexOf('anam_link'), fim = '?c=' + token;
+    for (var i = 1; i < v.length && cl >= 0; i++) {
+      if (String(v[i][cl]).slice(-fim.length) === fim) { var o = {}; cab.forEach(function (k, j) { o[k] = v[i][j]; }); lp = { linha: i + 1, cab: cab, p: o }; break; }
+    }
+    if (!lp) return { ok: false, titulo: 'Link inválido ou trocado', msg: 'Esse link não vale mais. Use o do e-mail ou mensagem mais recente, ou peça um novo para a clínica.' };
+    ms = Date.parse(lp.p.anam_pedido || '');
+    if (isNaN(ms) || enviadoMs_(lp.p) < ms) return { ok: false, titulo: 'Esse link foi trocado', msg: 'A clínica mandou um link mais novo. Use o do e-mail ou mensagem mais recente.' };
+  } else {
+    // formato antigo (links mandados antes da versão 1.3)
+    var partes = token.split('.');
+    if (partes.length !== 4 || partes[0] !== 'a' || !prop_('SEGREDO')) return erro;
+    if (assina_(partes.slice(0, 3).join('.')) !== partes[3]) return erro;
+    lp = linhaPaciente_(partes[1]);
+    if (!lp) return erro;
+    ms = Number(partes[2]);
+    if (Date.parse(lp.p.anam_pedido || '') !== ms) return { ok: false, titulo: 'Esse link foi trocado', msg: 'A clínica mandou um link mais novo. Use o do e-mail ou mensagem mais recente.' };
+  }
   var resp = Date.parse(lp.p.anam_respondida || '');
   if (!isNaN(resp) && resp >= ms) return { ok: false, titulo: 'Ficha já enviada', msg: 'Recebemos as respostas. Obrigado! Se quiser mudar alguma coisa, fale com a clínica.' };
   if (Date.now() - ms > ANAM_DIAS * DIA) return { ok: false, titulo: 'Link vencido', msg: 'Esse link venceu. Peça um novo para a clínica.' };
@@ -259,8 +276,8 @@ function anamneses_(ctx) {
     if (!p.id || isNaN(ms) || agora - ms > ANAM_DIAS * DIA) continue;
     var resp = Date.parse(p.anam_respondida || '');
     if (!isNaN(resp) && resp >= ms) continue;
-    var link = linkAnam_(p.id, ms);
-    if (p.anam_link === link) continue;
+    if (enviadoMs_(p) >= ms) continue;            // este pedido já tem link
+    var link = linkAnam_(codigoAnam_());
     var lp = { linha: i + 1, cab: cab, p: p };
     var para = destinatarios_(p);
     if (para.length && MailApp.getRemainingDailyQuota() >= para.length) {
