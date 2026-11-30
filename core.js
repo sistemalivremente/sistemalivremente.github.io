@@ -139,9 +139,16 @@
       userinfo: () => req('GET', 'https://www.googleapis.com/oauth2/v3/userinfo'),
 
       createCalendar: summary => req('POST', `${CAL}/calendars`, { summary, timeZone: TZ }),
+      /* Só escreve se faltar ou mudar: o Google limita quantas vezes dá pra compartilhar agenda por hora. */
       shareCalendar: async (calId, email, role) => {
+        let cur = null;
+        try { cur = await req('GET', `${CAL}/calendars/${enc(calId)}/acl/${enc('user:' + email)}`); }
+        catch (e) { if (e.status !== 404) throw e; }
+        if (cur && cur.role === role) return 'ok';
+        if (cur) { await req('PATCH', `${CAL}/calendars/${enc(calId)}/acl/${enc('user:' + email)}?sendNotifications=false`, { role }); return 'changed'; }
         try { await req('POST', `${CAL}/calendars/${enc(calId)}/acl?sendNotifications=false`, { role, scope: { type: 'user', value: email } }); }
         catch (e) { if (e.status !== 409) throw e; await req('PATCH', `${CAL}/calendars/${enc(calId)}/acl/${enc('user:' + email)}?sendNotifications=false`, { role }); }
+        return 'added';
       },
       unshareCalendar: async (calId, email) => {
         try { await req('DELETE', `${CAL}/calendars/${enc(calId)}/acl/${enc('user:' + email)}`); }

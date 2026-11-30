@@ -1000,7 +1000,8 @@
     if (files.size) h += `<div class="note warn"><b>Falta um compartilhamento manual.</b> O Google só deixa quem criou a planilha liberar pelo sistema. Abra cada planilha abaixo, clique em <b>Compartilhar</b> e ${[...files.values()].some(x => x.revoke) ? 'ajuste' : 'adicione'} o e-mail como <b>Editor</b>:<ul>` +
       [...files.entries()].map(([id, x]) => `<li><a href="${sheetUrl(id)}" target="_blank" rel="noopener">${esc(x.label === 'planilha de cadastros' ? 'Planilha de cadastros' : 'Planilha de ' + x.label)}</a>: ${[...x.emails].map(esc).join(', ')}${x.revoke ? ' (remover)' : ''}</li>`).join('') +
       `</ul><span class="fine">Ou entre com a conta da clínica e clique em "Sincronizar acessos".</span></div>`;
-    if (cals.length) h += `<div class="note bad"><b>${cals.length} liberação(ões) de agenda falharam.</b> Entre com a conta da clínica e clique em "Sincronizar acessos".<br><span class="fine">${esc(cals[0].error)}</span></div>`;
+    if (cals.length && cals.some(c => /usage limits|quota/i.test(c.error))) h += `<div class="note warn"><b>O Google pausou o compartilhamento de agendas por algumas horas.</b> Ele limita quantas vezes dá pra compartilhar agenda num período curto. Nada se perdeu: espere umas 2 ou 3 horas e clique em "Sincronizar acessos" de novo. Agora o sistema só mexe no que estiver faltando.<br><span class="fine">${cals.length} liberação(ões) ficaram pra depois.</span></div>`;
+    else if (cals.length) h += `<div class="note bad"><b>${cals.length} liberação(ões) de agenda falharam.</b> Entre com a conta da clínica e clique em "Sincronizar acessos".<br><span class="fine">${esc(cals[0].error)}</span></div>`;
     return h;
   }
   async function submitStaff(f) {
