@@ -9,6 +9,9 @@
   const THER_SCOPES = 'openid email profile https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/spreadsheets';
 
   const S = { user: null, role: null, G: null, view: '', date: LM.today(), patients: null, items: [], evo: null, evoSel: '', evoTab: 'evo', badge: 0, clinic: null };
+  /* link de evolução pendente (mandado pro terapeuta): ?evo=<id da sessão> */
+  function readEvoLink() { try { const q = new URLSearchParams(location.search); const v = q.get('evo'); if (v) { S.evoLink = v; history.replaceState(null, '', location.pathname); } } catch (e) { /* segue */ } }
+  readEvoLink();
   let token = null, tokenExp = 0, scopes = '', hint = '';
 
   /* ---------- utilidades ---------- */
@@ -68,7 +71,7 @@
   function toast(msg, bad) {
     const t = document.getElementById('toast');
     t.textContent = msg; t.className = 'toast' + (bad ? ' err' : '');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), bad ? 7000 : 3500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), bad ? Math.max(7000, msg.length * 70) : 3500);
   }
   function fail(e) {
     console.error(e);
@@ -112,6 +115,7 @@
       const info = await S.G.userinfo();
       S.user = { email: info.email, name: info.name || info.email };
       hint = info.email;
+      readEvoLink();
       S.role = await LM.detectRole(S.G, cfg, info.email);
       if (S.role.mode === 'terapeuta' && !S.role.person.nome) S.role.person.nome = S.user.name;
       route();
@@ -192,7 +196,8 @@
       return;
     }
     refreshBadge();
-    go(m === 'staff' ? 'agenda' : 'minha');
+    if (S.evoLink && (m === 'terapeuta' || (S.role.person && S.role.person.atende))) { S.evoTab = 'evo'; go('evolucoes'); }
+    else go(m === 'staff' ? 'agenda' : 'minha');
     if (LM.isOwner(cfg, S.user.email)) LM.syncAccess(S.G, cfg, S.user.email).then(r => { if (S.view === 'equipe') viewEquipe(); }).catch(() => {});
   }
   function go(view) {
@@ -352,11 +357,12 @@
     modal(esc(a.patientName), `<dl class="kv">
         <dt>Quando</dt><dd>${fmtDate(dateOf(a.start))}, ${hhmm(a.start)} às ${hhmm(a.end)}</dd>
         <dt>Sala</dt><dd>${esc(roomLabel(a.roomKey))}</dd>
-        <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}</dd>
+        <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}
+          <div><button class="btn small" style="margin-top:6px" data-act="ther-swap" data-i="${i}">Trocar profissional</button></div></dd>
         <dt>Atendimento</dt><dd>${pagChip(a.pagamento, a.pagamentoInfo) || '<span class="muted">não informado</span>'}</dd>
         <dt>Confirmação</dt><dd>${confChip(a.conf)}${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</dd>
-        <dt>Pagamento</dt><dd>${a.pago ? '<span class="chip green">✓ Pago</span>' : a.pagamento === 'pacote' ? '<span class="chip violet">Pacote</span> <span class="fine">pago no mês</span>' : a.pagamento === 'plano' ? '<span class="chip">Plano</span>' : '<span class="chip amber">Em aberto</span>'}
-          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" data-ref="${esc(a.roomKey + '|' + a.eventId)}">Registrar pagamento</button>` : ''}</dd>
+        <dt>Pagamento</dt><dd>${a.pago ? '<span class="chip green">✓ Pago</span>' : a.pagamento === 'pacote' ? '<span class="chip violet">Pacote</span> <span class="fine">pago no mês</span>' : a.pagamento === 'plano' ? '<span class="chip">Plano</span>' : '<span class="chip amber">Não pago</span>'}
+          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" data-ref="${esc(a.roomKey + '|' + a.eventId)}">Lançar pagamento</button>` : ''}</dd>
         ${a.seriesId ? '<dt>Repetição</dt><dd>Faz parte de uma série semanal</dd>' : ''}
       </dl>`,
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
@@ -492,6 +498,7 @@
           <div class="field"><label>Início do pacote</label><input type="date" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"></div></div>
           <div id="pacuso"></div></div>
       </fieldset>
+      ${p.id && isAdmin() ? `<fieldset class="fs"><legend>Histórico clínico</legend><p class="fine" style="margin:0 0 10px">Paciente mudou de terapeuta ou começou outra terapia? Libere a anamnese e as evoluções anteriores pro novo profissional ler. Ele não consegue alterar nada.</p><button type="button" class="btn small" data-act="hist-open" data-p="${esc(p.id)}">Liberar histórico pra um profissional</button></fieldset>` : ''}
       ${p.id ? '<fieldset class="fs"><legend>Pagamentos</legend><div id="paybox"><span class="fine"><span class="spin"></span></span></div></fieldset>' : ''}
       ${p.id ? '<fieldset class="fs"><legend>Anamnese pelo link</legend><div id="anambox"></div></fieldset>' : ''}
       <div class="field"><label>Observações de cadastro</label><textarea name="observacoes" placeholder="Ex.: prefere horário da manhã. Não escreva informação clínica aqui.">${esc(p.observacoes || '')}</textarea></div>
@@ -530,23 +537,141 @@
   }
 
 
+  /* ---------- avisar o profissional de evolução pendente (WhatsApp ou e-mail) ---------- */
+  function evoCobrar(i) {
+    const p = S.evo.pending[i], t = S.evo.t; if (!p) return;
+    const st = (S.role.staff || []).find(x => LM.normEmail(x.email) === LM.normEmail(t.email)) || {};
+    const link = location.origin + location.pathname + '?evo=' + encodeURIComponent(p.apptId);
+    const quem = LM.patientLabel ? LM.patientLabel(p.patientName) : p.patientName;
+    const txt = `Oi, ${t.nome.split(' ')[0]}! Ficou pendente a evolução da sessão de ${br(dateOf(p.start))} às ${hhmm(p.start)} (${quem}). Dá pra registrar por este link, entrando com a sua conta Google: ${link}`;
+    const wa = st.telefone ? LM.waLink(st.telefone, txt) : null;
+    S._cobrarTxt = txt;
+    modal('Avisar ' + esc(t.nome.split(' ')[0]), `<p class="fine" style="margin-top:0">O link abre o sistema direto na evolução dessa sessão. O profissional entra com a conta Google dele.</p>
+      <div class="recado" style="margin:0 0 12px">${esc(txt)}</div>
+      ${wa ? '' : '<div class="note warn">Sem WhatsApp cadastrado. Coloque o número em Equipe, no cadastro do profissional.</div>'}`,
+      `<button type="button" class="btn" data-act="cobrar-copy">Copiar mensagem</button>${wa ? `<a class="btn primary" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
+  }
+
+  /* ---------- trocar profissional da sessão ---------- */
+  async function therSwap(i) {
+    const a = S.items[i]; if (!a) return;
+    S.role.staff = await LM.listStaff(S.G, cfg);
+    const ps = atendem(); S._swap = a;
+    const on = e => a.therapists.some(t => LM.normEmail(t.email) === LM.normEmail(e));
+    modal('Trocar profissional', `<div class="ptbox"><b>${esc(a.patientName)}</b><span>${fmtDate(dateOf(a.start))}, ${hhmm(a.start)} às ${hhmm(a.end)} · ${esc(roomLabel(a.roomKey))}</span></div>
+      <p class="fine" style="margin-top:0">Marque quem atendeu (ou vai atender) esta sessão. Só esta sessão muda, as outras da série continuam iguais. A pendência de evolução vai pra quem ficar marcado.</p>
+      <div class="checks">${ps.map(s1 => `<label class="check"><input type="checkbox" name="ther" value="${esc(s1.email)}" ${on(s1.email) ? 'checked' : ''}> ${esc(s1.nome)}${s1.especialidade ? ' · ' + esc(s1.especialidade) : ''}</label>`).join('')}</div><div id="swaperr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'swap' });
+  }
+  async function submitSwap(f) {
+    const emails = [...f.querySelectorAll('input[name=ther]:checked')].map(x => x.value);
+    const ther = atendem().filter(s1 => emails.includes(s1.email)).map(s1 => ({ email: s1.email, nome: s1.nome, calId: s1.calId }));
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+    let r;
+    try { r = await LM.changeTherapists(S.G, cfg, S._swap, ther, S.role.staff); }
+    catch (e) { btn.disabled = false; document.getElementById('swaperr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast(r.changed ? 'Profissional trocado.' : 'Nada mudou.');
+    viewAgenda().catch(fail);
+  }
+
+  /* ---------- histórico clínico liberado pra outro profissional ---------- */
+  function histOpen(pid) {
+    const p = S.patients.find(x => x.id === pid); if (!p) return;
+    const ps = atendem().filter(s1 => s1.evoId); S._histP = p;
+    modal('Liberar histórico', `<div class="ptbox"><b>${esc(p.nome)}</b></div>
+      <p class="fine" style="margin-top:0">Escolha quem vai poder ler a anamnese e as evoluções anteriores desse paciente (feitas por outros profissionais). Vai uma cópia só pra leitura, com o nome de quem escreveu e de quem liberou. Dá pra liberar de novo depois: só vai o que for novo.</p>
+      <div class="checks">${ps.map(s1 => `<label class="check"><input type="checkbox" name="hp" value="${esc(s1.email)}"> ${esc(s1.nome)}${s1.especialidade ? ' · ' + esc(s1.especialidade) : ''}</label>`).join('')}</div><div id="histerr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Liberar</button>`, { form: 'hist' });
+  }
+  async function submitHist(f) {
+    const emails = [...f.querySelectorAll('input[name=hp]:checked')].map(x => x.value);
+    const err = m => { document.getElementById('histerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
+    if (!emails.length) return err('Escolha pelo menos um profissional.');
+    const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+    const msgs = [];
+    try {
+      for (const e of emails) {
+        const t = atendem().find(s1 => s1.email === e);
+        const r = await LM.forwardHistory(S.G, cfg, S._histP.id, t, S.user.email, S.role.staff);
+        msgs.push(t.nome.split(' ')[0] + ': ' + (r.enviados ? r.enviados + ' registro' + (r.enviados > 1 ? 's' : '') : r.total ? 'já tinha tudo' : 'nada pra liberar'));
+      }
+    } catch (e) { btn.disabled = false; return err(e.message); }
+    closeModal(); toast('Histórico liberado. ' + msgs.join(' · '));
+  }
+  function histList() {
+    const list = S.evo.list.filter(e => e.tipo === 'historico');
+    const byPac = {};
+    list.forEach(e => { (byPac[e.paciente_id] = byPac[e.paciente_id] || { nome: e.paciente_nome, n: 0 }).n++; });
+    return `<p class="fine">Anamneses e evoluções de outros profissionais que o administrador liberou pra você ler. Só leitura.</p>
+      <div class="card"><table class="tbl"><tbody>${Object.entries(byPac).sort((a, b) => a[1].nome.localeCompare(b[1].nome)).map(([id, x]) => `<tr class="click" data-act="hist-view" data-p="${esc(id)}"><td><div class="n">${esc(x.nome)}</div></td><td style="text-align:right"><span class="chip gray">${x.n} registro${x.n > 1 ? 's' : ''}</span></td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function histView(pid) {
+    const recs = S.evo.list.filter(e => e.tipo === 'historico' && e.paciente_id === pid).map(e => LM.historyData(e)).filter(d => d.orig)
+      .sort((a, b) => (a.orig.tipo === 'anamnese' ? 0 : 1) - (b.orig.tipo === 'anamnese' ? 0 : 1) || String(a.orig.data_atendimento + a.orig.inicio).localeCompare(String(b.orig.data_atendimento + b.orig.inicio)));
+    if (!recs.length) return;
+    const head = d => `<div class="s" style="margin-bottom:6px">${esc(d.de_nome)}${d.de_esp ? ' · ' + esc(d.de_esp) : ''} · liberado por ${esc(d.por)} em ${br(String(d.em).slice(0, 10))}</div>`;
+    const body = recs.map(d => {
+      const o = d.orig;
+      if (o.tipo === 'anamnese') { let ad = {}; try { ad = JSON.parse(o.evolucao || '{}'); } catch (e) { /* */ } return `<div class="card pad" style="margin-bottom:10px"><b>Anamnese de ${br(o.data_atendimento)}</b>${head(d)}${anamBody(ad)}</div>`; }
+      if (o.tipo === 'complemento') return `<div class="card pad" style="margin-bottom:10px"><b>Complemento (sessão de ${br(o.data_atendimento)})</b>${head(d)}<p style="white-space:pre-wrap;margin:0">${esc(o.evolucao)}</p></div>`;
+      return `<div class="card pad" style="margin-bottom:10px"><b>Sessão de ${br(o.data_atendimento)} ${esc(o.inicio || '')}</b>${head(d)}${o.presenca === 'faltou' ? '<span class="chip red">Faltou</span>' : ''}
+        ${o.intervencao ? `<p><b>Intervenção:</b> ${esc(o.intervencao)}</p>` : ''}${o.como_chegou ? `<p><b>Como chegou:</b> ${esc(o.como_chegou)}</p>` : ''}${o.como_saiu ? `<p><b>Como saiu:</b> ${esc(o.como_saiu)}</p>` : ''}${o.evolucao ? `<p style="white-space:pre-wrap"><b>Evolução:</b> ${esc(o.evolucao)}</p>` : ''}</div>`;
+    }).join('');
+    modal('Histórico de ' + esc(recs[0].orig.paciente_nome), body, '<button class="btn" data-act="close">Fechar</button>', { wide: true, sub: 'Só leitura' });
+  }
+
   /* ---------- pagamentos (recepção lança; admin e gerente veem o financeiro) ---------- */
   const brl = v => (v === '' || v == null || isNaN(v)) ? '-' : 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const ymNow = () => LM.today().slice(0, 7);
   const ymLabel = ym => { const [y, m] = ym.split('-'); return ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][+m - 1] + ' de ' + y; };
   const ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + String(m).padStart(2, '0'); };
   const ST_LABEL = { realizada: 'realizada', falta_dia: 'falta no dia', justificada: 'falta avisada', futura: 'marcada' };
-  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) : r.tipo === 'sessao' ? 'Sessão' : (r.descricao || 'Outro');
+  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) : r.tipo === 'sessao' ? 'Sessão' + (r.descricao ? ' de ' + r.descricao : '') : (r.descricao || 'Outro');
   async function paintPayBox(p) {
     const el = document.getElementById('paybox'); if (!el) return;
     let list = [];
     try { list = await LM.listReceipts(S.G, cfg, { patientId: p.id }); }
     catch (e) { el.innerHTML = '<p class="fine" style="margin:0 0 10px">A planilha de recebimentos ainda não foi criada. A conta da clínica precisa entrar no sistema e clicar em Equipe > Sincronizar acessos.</p>'; return; }
     if (!document.getElementById('paybox')) return;
+    S._payList = list; S._payPac = p;
     const ym = ymNow();
-    const pac = p.pagamento === 'pacote' ? (list.some(r => r.tipo === 'pacote' && r.referencia === ym) ? `<div class="note ok" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: pago.</div>` : `<div class="note warn" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: em aberto.</div>`) : '';
-    el.innerHTML = pac + (list.length ? `<table class="tbl" style="margin-bottom:10px"><tbody>${list.slice(0, 6).map(r => `<tr><td>${br(r.data)}</td><td>${esc(tipoTxt(r))}</td><td>${esc(r.forma)}</td><td style="text-align:right"><b>${brl(r.valor)}</b></td></tr>`).join('')}</tbody></table>` : '<p class="fine" style="margin:0 0 10px">Nenhum pagamento lançado ainda.</p>') +
-      `<button type="button" class="btn small" data-act="pay-open" data-p="${esc(p.id)}">Registrar pagamento</button>`;
+    const pacP = list.find(r => r.tipo === 'pacote' && r.referencia === ym);
+    const pac = p.pagamento === 'pacote' ? (pacP && pacP.status === 'pago' ? `<div class="note ok" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: pago.</div>` : `<div class="note warn" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: ${pacP ? 'cobrança lançada, ainda não paga' : 'sem lançamento'}.</div>`) : '';
+    const aberto = list.filter(r => r.status === 'aberto').reduce((n, r) => n + (r.valor || 0), 0);
+    el.innerHTML = pac + (aberto ? `<div class="note warn" style="margin:0 0 10px">Em aberto: <b>${brl(aberto)}</b></div>` : '') +
+      (list.length ? `<table class="tbl pay-tbl" style="margin-bottom:10px"><tbody>${list.slice(0, 10).map((r, i) => `<tr>
+        <td>${r.status === 'pago' ? '<span class="chip green">Pago</span>' : '<span class="chip amber">A pagar</span>'}</td>
+        <td><div class="n">${esc(tipoTxt(r))}</div><div class="s">${r.status === 'pago' ? 'pago em ' + br(r.data) + ' · ' + esc(r.forma) : 'vence ' + br(r.vencimento)}</div></td>
+        <td style="text-align:right;white-space:nowrap"><b>${brl(r.valor)}</b></td>
+        <td style="text-align:right;white-space:nowrap">${r.status === 'aberto' ? `<button type="button" class="btn small primary" data-act="pay-ok" data-i="${i}">Pago</button>` : ''}<button type="button" class="btn small ghost" data-act="pay-del" data-i="${i}" aria-label="Excluir lançamento">Excluir</button></td></tr>`).join('')}</tbody></table>` : '<p class="fine" style="margin:0 0 10px">Nenhum pagamento lançado ainda.</p>') +
+      `<button type="button" class="btn small" data-act="pay-open" data-p="${esc(p.id)}">Lançar pagamento ou cobrança</button>`;
+  }
+  async function payDel(i, list, after) {
+    const r = list[i]; if (!r) return;
+    if (!confirm(`Excluir este lançamento de ${brl(r.valor)} (${r.status === 'pago' ? 'pago' : 'a pagar'})?`)) return;
+    try { await LM.cancelReceipt(S.G, cfg, r, S.user.email, S.role.staff); } catch (e) { return toast(e.message, true); }
+    toast('Lançamento excluído.'); after();
+  }
+  function payOk(r, after) {
+    S._payOk = { r, after };
+    modal('Confirmar pagamento', `<div class="ptbox"><b>${esc(r.paciente_nome)}</b><span>${esc(tipoTxt(r))}</span></div>
+      <div class="grid3"><div class="field"><label>Valor recebido</label><input name="valor" value="${String(r.valor).replace('.', ',')}" inputmode="decimal"></div>
+        <div class="field"><label>Forma <span class="req">*</span></label><select name="forma">${LM.FORMAS.map(f => `<option>${esc(f)}</option>`).join('')}</select></div>
+        <div class="field"><label>Pago em</label><input type="date" name="data" value="${LM.today()}" required></div></div><div id="okerr"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Confirmar pagamento</button>`, { form: 'payok' });
+  }
+  async function submitPayOk(f) {
+    const d = Object.fromEntries(new FormData(f)), { r, after } = S._payOk;
+    try { await LM.markPaid(S.G, cfg, r, d, S.user.email, S.role.staff); }
+    catch (e) { document.getElementById('okerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast('Pagamento confirmado.'); after();
+  }
+  /* Depois de cancelar sessão: cobrança em aberto já some; se tinha pagamento confirmado, avisa. */
+  function avisoCancelPag() {
+    const l = LM.cancelAppointment.last || {};
+    if (l.pagas && l.pagas.length) { setTimeout(() => toast(`Atenção: ${l.pagas.length === 1 ? 'essa sessão já estava paga' : l.pagas.length + ' sessões já estavam pagas'} (${brl(l.pagas.reduce((n, r) => n + r.valor, 0))}). O pagamento continua lançado: use como crédito pra outra sessão ou exclua no cadastro do paciente se for devolver.`, true), 300); return true; }
+    if (l.removidas && l.removidas.length) { setTimeout(() => toast('Sessão cancelada. A cobrança em aberto dela foi retirada.'), 300); return true; }
+    return false;
   }
   async function payOpen(el) {
     await ensurePatients();
@@ -570,9 +695,11 @@
       <div class="grid2 hidden" id="pay-pac"><div class="field"><label>Mês do pacote</label><input type="month" name="mes" value="${ymNow()}">${pacPago ? '<div class="fine" style="color:var(--amber)">O pacote deste mês já tem pagamento lançado.</div>' : ''}</div>
         <div class="field"><label>Área</label><select name="area" data-change="pay-area">${Object.entries(LM.AREA_NOMES).map(([k, v]) => `<option value="${k}" ${k === lastArea ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div></div>
       <div class="field hidden" id="pay-desc"><label>Descrição</label><input name="descricao" placeholder="Ex.: avaliação, taxa de material" maxlength="200"></div>
-      <div class="grid3"><div class="field"><label>Valor recebido <span class="req">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
-        <div class="field"><label>Forma <span class="req">*</span></label><select name="forma">${LM.FORMAS.map(f => `<option>${esc(f)}</option>`).join('')}</select></div>
-        <div class="field"><label>Data</label><input type="date" name="data" value="${LM.today()}"></div></div>
+      <div class="field"><label>Situação</label><div class="seg"><label><input type="radio" name="status" value="pago" checked data-change="pay-st"><span>Já foi pago</span></label><label><input type="radio" name="status" value="aberto" data-change="pay-st"><span>A pagar (só cobrança)</span></label></div></div>
+      <div class="grid3"><div class="field"><label>Valor <span class="req">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
+        <div class="field pay-pg"><label>Forma <span class="req">*</span></label><select name="forma">${LM.FORMAS.map(f => `<option>${esc(f)}</option>`).join('')}</select></div>
+        <div class="field pay-pg"><label>Pago em <span class="req">*</span></label><input type="date" name="data" value="${LM.today()}"></div>
+        <div class="field pay-ab hidden"><label>Vencimento</label><input type="date" name="vencimento" value="${LM.today()}"></div></div>
       <div class="field"><label>Observação</label><input name="obs" maxlength="300"></div><div id="payerr"></div>`,
       `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Lançar</button>`, { form: 'pay' });
     payTipo();
@@ -583,6 +710,11 @@
     document.getElementById('pay-sess').classList.toggle('hidden', t !== 'sessao');
     document.getElementById('pay-pac').classList.toggle('hidden', t === 'sessao');
     document.getElementById('pay-desc').classList.toggle('hidden', t !== 'outro');
+    const ab = (f.querySelector('input[name=status]:checked') || {}).value === 'aberto';
+    f.querySelectorAll('.pay-pg').forEach(x => x.classList.toggle('hidden', ab));
+    f.querySelectorAll('.pay-ab').forEach(x => x.classList.toggle('hidden', !ab));
+    f.querySelector('button[type=submit]').textContent = ab ? 'Lançar cobrança' : 'Lançar pagamento';
+    if (S._payStatusOnly) { S._payStatusOnly = false; return; }
     let v = '';
     if (t === 'sessao') { const x = S._pay.mine.find(y => y.ref === f.ref.value); v = x ? LM.priceFor(S._pay.prices, S._pay.areaSess(x), 'sessao') : ''; }
     else if (t === 'pacote') v = LM.priceFor(S._pay.prices, f.area.value, 'pacote');
@@ -593,12 +725,13 @@
     const err = m => { document.getElementById('payerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
     const x = d.tipo === 'sessao' ? P.mine.find(y => y.ref === d.ref) : null;
     if (x && x.pago && !confirm('Essa sessão já tem pagamento lançado. Lançar outro mesmo assim?')) return;
+    if (d.status === 'pago' && !d.data) return err('Informe a data do pagamento.');
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
       await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : d.tipo === 'pacote' ? d.mes : '', area: x ? P.areaSess(x) : d.area,
-        descricao: d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs }, S.user.email, S.role.staff);
+        descricao: x ? br(dateOf(x.start)) + ' ' + hhmm(x.start) : d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs, status: d.status, vencimento: d.vencimento }, S.user.email, S.role.staff);
     } catch (e) { btn.disabled = false; return err(e.message); }
-    closeModal(); toast('Pagamento lançado.');
+    closeModal(); toast(d.status === 'aberto' ? 'Cobrança lançada.' : 'Pagamento lançado.');
     if (S.view === 'agenda') viewAgenda().catch(fail);
     if (S.view === 'financeiro') viewFinanceiro().catch(fail);
   }
@@ -635,13 +768,15 @@
           <td>${br(x.data)}</td><td><div class="n">${esc(x.paciente_nome)}</div><div class="s">por ${esc(x.lancado_por)}</div></td><td>${esc(tipoTxt(x))}${x.obs ? `<div class="s">${esc(x.obs)}</div>` : ''}</td><td>${esc(x.forma)}</td>
           <td style="text-align:right"><b>${brl(x.valor)}</b></td>
           <td>${x.nf_numero ? `<span class="chip green">nº ${esc(x.nf_numero)}</span>` : `<button class="btn small" data-act="fin-nf" data-i="${i}">Registrar nº</button>`}</td>
-          <td style="text-align:right"><button class="btn small ghost" data-act="fin-undo" data-i="${i}">Desfazer</button></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Nenhum recebimento neste mês.</div>'}</div>
+          <td style="text-align:right"><button class="btn small ghost" data-act="fin-undo" data-i="${i}">Excluir</button></td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">Nenhum recebimento neste mês.</div>'}</div>
         <p class="fine" style="margin-top:10px">A nota é emitida no Emissor Nacional (gratuito, com o gov.br da clínica). Depois de emitir, registre o número aqui pra controlar o que falta.</p>`;
     } else if (S.finTab === 'receber') {
-      el.innerHTML = `<div class="card">${r.pendentes.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>O quê</th><th style="text-align:right">Valor de tabela</th><th></th></tr></thead><tbody>${r.pendentes.map(x => `<tr>
-          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)}${x.status === 'falta_dia' ? ' <span class="chip amber">falta no dia</span>' : ''}`}</td>
+      el.innerHTML = `<div class="card">${r.pendentes.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>O quê</th><th style="text-align:right">Valor de tabela</th><th></th></tr></thead><tbody>${r.pendentes.map((x, i) => x.tipo === 'cobranca' ? `<tr>
+          <td><div class="n">${esc(x.patientName)}</div></td><td><span class="chip amber">A pagar</span> ${esc(tipoTxt(x.rec))} · vence ${br(x.vencimento)}</td>
+          <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right;white-space:nowrap"><button class="btn small primary" data-act="fin-ok" data-i="${i}">Pago</button><button class="btn small ghost" data-act="fin-del" data-i="${i}">Excluir</button></td></tr>` : `<tr>
+          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) + ' (sem lançamento)' : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)} (sem lançamento)${x.status === 'falta_dia' ? ' <span class="chip amber">falta no dia</span>' : ''}`}</td>
           <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right"><button class="btn small" data-act="pay-open" data-p="${esc(x.patientId)}" ${x.tipo === 'sessao' ? `data-ref="${esc(x.ref)}"` : ''}>Lançar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada em aberto neste mês.</div>'}</div>
-        <p class="fine" style="margin-top:10px">Sessão particular que já aconteceu (ou falta no dia) sem pagamento, e pacote do mês sem pagamento. Plano de saúde fica de fora por enquanto.</p>`;
+        <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e pacote do mês sem lançamento. Plano de saúde fica de fora por enquanto.</p>`;
     } else if (S.finTab === 'repasses') {
       el.innerHTML = r.profs.length ? r.profs.map((b, i) => `<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
           <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${esc(LM.AREA_NOMES[b.area])} · ${brl(b.unit)} por sessão</div></div>
@@ -973,6 +1108,7 @@
           ${self ? `<input type="hidden" name="perfil" value="${esc(s.perfil)}"><div class="fine">Seu próprio perfil só outro administrador muda.</div>` : ''}</div>
         <div class="field"><label>Especialidade</label><input name="especialidade" value="${esc(s.especialidade || '')}" placeholder="Fonoaudiologia, TO..."></div>
       </div>
+      <div class="field"><label>WhatsApp</label><input type="tel" name="telefone" value="${esc(s.telefone || '')}" placeholder="(DDD) 99999-9999" autocomplete="off"><div class="fine">Usado pra mandar avisos pra pessoa, como evolução pendente.</div></div>
       <div class="field"><label>Registro profissional</label><input name="registro" value="${esc(s.registro || '')}" placeholder="Ex.: CRP 05/12345, CRFa 1-12345, CREFITO-2 123456-F"><div class="fine">Sai embaixo da assinatura nas evoluções e anamneses, pronto pro carimbo.</div></div>
       <div class="field ${s.perfil === 'terapeuta' ? 'hidden' : ''}" id="atendewrap"><label class="check"><input type="checkbox" name="atende" value="1" ${s.atende ? 'checked' : ''}> Também atende pacientes (ganha agenda e evoluções próprias)</label></div>
       <div class="note info">Lembrete: o e-mail também precisa estar em "Usuários de teste" no Google Cloud enquanto o app estiver em modo de teste.</div>
@@ -1010,7 +1146,7 @@
     if (!d.perfil) { box.innerHTML = '<div class="note bad">Escolha o perfil.</div>'; return; }
     box.innerHTML = '<div class="note info"><span class="spin"></span>Criando agenda e liberando acessos. Pode levar alguns segundos.</div>';
     let r;
-    try { r = await LM.saveStaff(S.G, cfg, { email: d.email, nome: d.nome, perfil: d.perfil, especialidade: d.especialidade, registro: d.registro, atende: d.atende === '1' }, S.user.email); }
+    try { r = await LM.saveStaff(S.G, cfg, { email: d.email, nome: d.nome, perfil: d.perfil, especialidade: d.especialidade, registro: d.registro, telefone: d.telefone, atende: d.atende === '1' }, S.user.email); }
     catch (e) { box.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
     if (r.failed.length) box.innerHTML = '<div class="note ok">Pessoa salva.</div>' + failureHtml(r.failed);
     else { closeModal(); toast('Acesso salvo.'); }
@@ -1067,8 +1203,9 @@
     const regs = r.evolutions.filter(e => e.tipo === 'registro').sort((a, b) => (b.data_atendimento + b.inicio).localeCompare(a.data_atendimento + a.inicio));
     const comps = r.evolutions.filter(e => e.tipo === 'complemento');
     const today = LM.today();
-    const tabs = `<div class="toolbar" style="gap:6px"><button class="btn ${S.evoTab === 'evo' ? 'primary' : ''}" data-act="evo-tab" data-t="evo">Evoluções</button><button class="btn ${S.evoTab === 'anam' ? 'primary' : ''}" data-act="evo-tab" data-t="anam">Anamneses</button></div>`;
+    const tabs = `<div class="toolbar" style="gap:6px"><button class="btn ${S.evoTab === 'evo' ? 'primary' : ''}" data-act="evo-tab" data-t="evo">Evoluções</button><button class="btn ${S.evoTab === 'anam' ? 'primary' : ''}" data-act="evo-tab" data-t="anam">Anamneses</button>${r.evolutions.some(e => e.tipo === 'historico') ? `<button class="btn ${S.evoTab === 'hist' ? 'primary' : ''}" data-act="evo-tab" data-t="hist">Histórico recebido</button>` : ''}</div>`;
     if (S.evoTab === 'anam') { document.getElementById('evobody').innerHTML = tabs + anamList(); return; }
+    if (S.evoTab === 'hist') { document.getElementById('evobody').innerHTML = tabs + histList(); return; }
     document.getElementById('evobody').innerHTML = tabs + `
       <div class="sec-title">Pendentes ${r.atrasadas ? `<span class="chip red">${r.atrasadas} atrasada${r.atrasadas > 1 ? 's' : ''}</span>` : ''}</div>
       ${r.pending.length ? `<div class="items">${r.pending.map((p, i) => {
@@ -1077,11 +1214,17 @@
         return `<div class="card item ${p.atrasada ? 'late' : venceHoje ? 'soon' : ''}"><div class="when"><b>${dd}</b><span>${MES[+m - 1]}</span></div>
           <div class="g"><b>${esc(p.patientName)}</b><div class="s">${hhmm(p.start)} às ${hhmm(p.end)} · ${esc(p.room)}${p.team ? ' · com ' + esc(p.team) : ''}</div>
             <div style="margin-top:4px">${p.atrasada ? `<span class="chip red">Atrasada ${p.diasAtraso} dia${p.diasAtraso > 1 ? 's' : ''} (prazo ${br(p.prazo)})</span>` : venceHoje ? '<span class="chip amber">Prazo termina hoje</span>' : `<span class="chip gray">Prazo até ${br(p.prazo)}</span>`}</div></div>
-          ${own ? `<button class="btn primary small" data-act="evo-new" data-i="${i}">Registrar</button>` : ''}</div>`;
+          ${own ? `<button class="btn primary small" data-act="evo-new" data-i="${i}">Registrar</button>` : `<div style="text-align:right"><button class="btn small" data-act="evo-cobrar" data-i="${i}">Avisar ${esc(t.nome.split(' ')[0])}</button><div class="fine" style="margin-top:4px">Só ${esc(t.nome.split(' ')[0])} registra (é prontuário)</div></div>`}</div>`;
       }).join('')}</div>` : '<div class="card empty">Nenhuma evolução pendente nos últimos 60 dias.</div>'}
       <div class="sec-title">Registradas</div>
       <div class="toolbar"><input type="search" placeholder="Buscar paciente" data-input="evsearch"><span class="sp"></span>${regs.length ? '<button class="btn" data-act="evo-export">Exportar relatório</button>' : ''}</div>
       <div class="card" id="evlist">${evoTable(regs, comps, '')}</div>`;
+    if (S.evoLink && own) {
+      const i = r.pending.findIndex(p => p.apptId === S.evoLink);
+      const done = regs.some(e => e.appt_id === S.evoLink);
+      S.evoLink = '';
+      if (i >= 0) evoForm(i); else toast(done ? 'Essa evolução já foi registrada.' : 'Não achei essa sessão nas suas pendências.');
+    }
   }
   function evoTable(regs, comps, q) {
     q = (q || '').trim().toLowerCase();
@@ -1352,10 +1495,20 @@
       if (!confirm(el.dataset.all === '1' ? 'Cancelar esta sessão e as próximas da série?' : 'Cancelar esta sessão?')) return;
       el.disabled = true;
       const n = await LM.cancelAppointment(S.G, cfg, a, el.dataset.all === '1', avisoMail);
+      avisoCancelPag();
       closeModal(); toast(n > 1 ? n + ' sessões canceladas.' : 'Sessão cancelada.'); return viewAgenda();
     },
     'del-pac': el => delPac(el),
     'pay-open': el => payOpen(el),
+    'ther-swap': el => therSwap(Number(el.dataset.i)),
+    'evo-cobrar': el => evoCobrar(Number(el.dataset.i)),
+    'cobrar-copy': () => { (navigator.clipboard ? navigator.clipboard.writeText(S._cobrarTxt) : Promise.reject()).then(() => toast('Mensagem copiada.')).catch(() => prompt('Copie a mensagem:', S._cobrarTxt)); },
+    'hist-open': el => histOpen(el.dataset.p),
+    'hist-view': el => histView(el.dataset.p),
+    'pay-ok': el => { const p = S._payPac; payOk(S._payList[Number(el.dataset.i)], async () => { await ensurePatients(true); patForm(S.patients.find(x => x.id === p.id) || p); }); },
+    'pay-del': el => { const p = S._payPac; payDel(Number(el.dataset.i), S._payList, () => paintPayBox(p)); },
+    'fin-ok': el => payOk(S.fin.pendentes[Number(el.dataset.i)].rec, () => viewFinanceiro().catch(fail)),
+    'fin-del': el => payDel(0, [S.fin.pendentes[Number(el.dataset.i)].rec], () => viewFinanceiro().catch(fail)),
     'fin-tab': el => { S.finTab = el.dataset.t; viewFinanceiro().catch(fail); },
     'fin-mes': el => { const n = Number(el.dataset.n); S.finYm = n ? ymAdd(S.finYm || ymNow(), n) : ymNow(); viewFinanceiro().catch(fail); },
     'fin-nf': async el => {
@@ -1365,9 +1518,9 @@
     },
     'fin-undo': async el => {
       const x = S.fin.receipts[Number(el.dataset.i)];
-      if (!confirm('Desfazer o lançamento de ' + brl(x.valor) + ' de ' + x.paciente_nome + '?')) return;
+      if (!confirm('Excluir o lançamento de ' + brl(x.valor) + ' de ' + x.paciente_nome + '?')) return;
       try { await LM.cancelReceipt(S.G, cfg, x, S.user.email, S.role.staff); } catch (e) { return toast(e.message, true); }
-      toast('Lançamento desfeito.'); viewFinanceiro().catch(fail);
+      toast('Lançamento excluído.'); viewFinanceiro().catch(fail);
     },
     'rep-pay': el => repPay(Number(el.dataset.i)),
     'rep-doc': el => repDoc(Number(el.dataset.i)),
@@ -1410,7 +1563,7 @@
       if (!confirm('Cancelar a sessão de ' + a.patientName + '? Isso apaga a sessão da agenda.')) return;
       el.disabled = true;
       await LM.cancelAppointment(S.G, cfg, a, false, avisoMail);
-      toast('Sessão cancelada.'); return viewConfirmacoes();
+      if (!avisoCancelPag()) toast('Sessão cancelada.'); return viewConfirmacoes();
     },
     'new-pac': () => patForm(null),
     'edit-pac': el => patForm(S.patients[Number(el.dataset.i)]),
@@ -1471,7 +1624,7 @@
     'conf-h': el => { S.confHours = Number(el.value); viewConfirmacoes(); },
     'anam-area': el => { const q = document.getElementById('areaq'); if (q) q.textContent = el.value ? window.LMDocs.AREAS[el.value][1] : ''; },
     perfil: () => syncPerfil(),
-    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(),
+    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(), 'pay-st': () => { S._payStatusOnly = true; payTipo(); },
     'fin-nf': el => { S.finSemNF = el.checked; paintFin(); }
   };
   const INPUTS = {
@@ -1488,7 +1641,7 @@
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);
     }
   };
-  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, fincfg: submitFinCfg, rep: submitRep };
+  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep };
 
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');

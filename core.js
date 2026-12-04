@@ -21,7 +21,7 @@
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
     'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
-  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro'];
+  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
     'presenca', 'intervencao', 'como_chegou', 'como_saiu', 'evolucao', 'autor_email', 'autor_nome', 'criado_em'];
   const PAGAMENTO = { particular: 'Particular', plano: 'Plano de saúde', pacote: 'Pacote' };
@@ -225,7 +225,7 @@
     return rows.map((r, i) => {
       const o = toObj(EQP_HEADERS, r, i + 2);
       return { email: o.email, nome: o.nome, perfil: o.perfil, especialidade: o.especialidade, atende: yes(o.atende), calId: o.calendario_id,
-        evoId: o.evolucao_id, registro: o.registro || '', ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
+        evoId: o.evolucao_id, registro: o.registro || '', telefone: o.telefone || '', ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
     }).filter(s => s.email);
   }
 
@@ -348,7 +348,7 @@
   }
 
   const staffRow = p => toRow(EQP_HEADERS, { email: p.email, nome: p.nome, perfil: p.perfil, especialidade: p.especialidade,
-    atende: p.atende ? 'sim' : 'não', calendario_id: p.calId || '', ativo: p.ativo === false ? 'não' : 'sim', evolucao_id: p.evoId || '', registro: p.registro || '' });
+    atende: p.atende ? 'sim' : 'não', calendario_id: p.calId || '', ativo: p.ativo === false ? 'não' : 'sim', evolucao_id: p.evoId || '', registro: p.registro || '', telefone: p.telefone || '' });
 
   /* Cria o que falta para quem atende: agenda própria, planilha de evoluções e entrada no diretório. */
   async function provision(G, cfg, person, who) {
@@ -382,7 +382,10 @@
     const existing = staff.find(s => normEmail(s.email) === normEmail(email));
     if (existing && normEmail(email) === normEmail(who) && existing.perfil !== input.perfil) throw new Error('Você não pode mudar o seu próprio perfil. Peça a outro administrador.');
     const atende = input.perfil === 'terapeuta' ? true : !!input.atende;
-    const person = { email, nome: input.nome.trim(), perfil: input.perfil, especialidade: (input.especialidade || '').trim(), registro: String(input.registro || '').trim(), atende,
+    const fone = phoneProblem(input.telefone);
+    if (fone) throw new Error(fone);
+    await ensureHeaders(G, cfg, 'Equipe', EQP_HEADERS);
+    const person = { email, nome: input.nome.trim(), perfil: input.perfil, especialidade: (input.especialidade || '').trim(), registro: String(input.registro || '').trim(), telefone: String(input.telefone || '').trim(), atende,
       calId: existing ? existing.calId : '', evoId: existing ? existing.evoId : '', ativo: true };
 
     const prov = await provision(G, cfg, person, who);
@@ -784,6 +787,7 @@
       for (const c of t.cals) if (c) await G.deleteEvent(c, t.eventId);
       await G.deleteEvent(roomCal, t.eventId);
     }
+    cancelAppointment.last = await receiptsAfterCancel(G, cfg, targets.map(t => appt.roomKey + '|' + t.eventId)).catch(() => ({ removidas: [], pagas: [] }));
     return targets.length;
   }
 
@@ -966,10 +970,87 @@
     });
   }
 
+  /* Troca o(s) profissional(is) de UMA sessão (substituição, marcou errado). Não deixa tirar quem já registrou evolução dela. */
+  async function changeTherapists(G, cfg, appt, newTher, staff) {
+    const ther = (newTher || []).filter(Boolean);
+    if (!ther.length) throw new Error('Escolha pelo menos um profissional.');
+    if (ther.some(t => !t.calId)) throw new Error('Um dos profissionais ainda não tem agenda. Use "Sincronizar acessos" em Equipe.');
+    if (new Set(ther.map(t => normEmail(t.email))).size !== ther.length) throw new Error('O mesmo profissional foi escolhido duas vezes.');
+    if (ther.length > 4) throw new Error('No máximo 4 profissionais por atendimento.');
+    const roomCal = cfg.ROOMS[appt.roomKey];
+    const evs = await G.listEvents(roomCal, appt.start, appt.end);
+    const ev = evs.find(e => e.id === appt.eventId);
+    if (!ev) throw new Error('Não achei essa sessão. Atualize a agenda.');
+    const p = propsOf(ev), old = therOf(p);
+    const has = (list, t) => list.some(x => normEmail(x.email) === normEmail(t.email));
+    const add = ther.filter(t => !has(old, t)), rem = old.filter(t => !has(ther, t));
+    if (!add.length && !rem.length) return { changed: false };
+    /* quem sai não pode ter registrado evolução desta sessão */
+    for (const t of rem) {
+      /* só admin consegue ler as evoluções; pra recepção a checagem não roda (o registro feito continua com quem escreveu) */
+      const st = staff.find(x => normEmail(x.email) === normEmail(t.email));
+      const done = st && st.evoId ? (await listEvolutions(G, st.evoId).catch(() => [])).some(e => e.tipo === 'registro' && e.appt_id === p.apptId) : false;
+      if (done) throw new Error(t.nome + ' já registrou a evolução desta sessão. Não dá pra tirar da sessão.');
+    }
+    if (add.length) {
+      const fb = await G.freebusy(add.map(t => t.calId), ev.start.dateTime, ev.end.dateTime);
+      const busy = add.filter(t => (fb[t.calId] || []).some(b => overlaps(b.s, b.e, msOf(ev.start.dateTime), msOf(ev.end.dateTime))));
+      if (busy.length) throw new Error(busy.map(t => t.nome).join(', ') + (busy.length > 1 ? ' estão ocupados' : ' está ocupado(a)') + ' nesse horário.');
+    }
+    const names = ther.map(t => t.nome);
+    const room = ROOMS.find(r => r.key === appt.roomKey);
+    const when = { start: ev.start, end: ev.end };
+    const nasc = add.length ? ((await listPatients(G, cfg)).find(x => x.id === p.patientId) || {}).nascimento || '' : '';
+    for (const t of add) {
+      const others = names.filter(n => n !== t.nome).join(', ');
+      const body = Object.assign({ summary: patientLabel(p.patientName), description: 'Criado pelo sistema LivreMente.' + (others ? ' Atendimento junto com: ' + others + '.' : ''), location: room ? room.label : '',
+        extendedProperties: { private: { lm: '1', apptId: p.apptId, seriesId: p.seriesId || '', roomKey: appt.roomKey, patientId: p.patientId, patientName: p.patientName, nascimento: nasc, team: others } } }, when);
+      try { await G.insertEvent(t.calId, Object.assign({ id: ev.id }, body)); }
+      catch (e) { if (e.status !== 409) throw e; await G.patchEvent(t.calId, ev.id, Object.assign({}, body, { status: 'confirmed' })); }   // id já usado antes nessa agenda
+    }
+    for (const t of rem) if (t.calId) await G.deleteEvent(t.calId, ev.id);
+    for (const t of ther.filter(t => !has(add, t))) {
+      const others = names.filter(n => n !== t.nome).join(', ');
+      try { await G.patchEvent(t.calId, ev.id, { extendedProperties: { private: { team: others } } }); } catch (e) { /* só o texto da equipe */ }
+    }
+    await G.patchEvent(roomCal, ev.id, { summary: `${p.patientName} · ${names.join(' + ')}`, extendedProperties: { private: { ther: JSON.stringify(ther.map(t => ({ e: t.email, n: t.nome, c: t.calId }))) } } });
+    return { changed: true, add: add.map(t => t.nome), rem: rem.map(t => t.nome) };
+  }
+
+  /* Histórico do paciente (anamneses e evoluções de outros profissionais) liberado pelo admin pra leitura de outro profissional.
+     Vai uma cópia só pra leitura, marcada com quem escreveu e quem liberou. */
+  async function patientHistory2(G, cfg, patientId, staff) {
+    const out = [];
+    for (const s of staff.filter(x => x.evoId)) {
+      const list = await listEvolutions(G, s.evoId).catch(() => []);
+      list.filter(e => e.paciente_id === patientId && ['registro', 'anamnese', 'complemento'].includes(e.tipo)).forEach(e => out.push(Object.assign({}, e, { _de: s })));
+    }
+    return out;
+  }
+  async function forwardHistory(G, cfg, patientId, target, who, staff) {
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores liberam histórico.');
+    if (!target.evoId) throw new Error(target.nome + ' ainda não tem planilha de evoluções. Em Equipe, clique em "Sincronizar acessos".');
+    const all = (await patientHistory2(G, cfg, patientId, staff)).filter(e => normEmail(e._de.email) !== normEmail(target.email));
+    const ja = new Set((await listEvolutions(G, target.evoId)).filter(e => e.tipo === 'historico').map(e => { try { return JSON.parse(e.evolucao).orig_id; } catch (x) { return ''; } }));
+    const me = staff.find(s => normEmail(s.email) === normEmail(who));
+    const now = new Date(Date.now()).toISOString();
+    const novos = all.filter(e => !ja.has(e.id));
+    if (!novos.length) return { enviados: 0, total: all.length };
+    const rows = novos.map(e => {
+      const orig = {}; EVO_HEADERS.forEach(k => { orig[k] = e[k]; });
+      return toRow(EVO_HEADERS, { id: uuid(), tipo: 'historico', referente_a: '', appt_id: e.appt_id, data_atendimento: e.data_atendimento, paciente_id: e.paciente_id, paciente_nome: e.paciente_nome,
+        nascimento: e.nascimento, evolucao: JSON.stringify({ orig_id: e.id, orig, de_nome: e._de.nome, de_esp: e._de.especialidade || '', por: (me && me.nome) || who, em: now }), autor_email: '', autor_nome: 'Liberado por ' + ((me && me.nome) || who), criado_em: now });
+    });
+    await G.appendValues(target.evoId, `Evolucoes!A:${EVO_COL}`, rows);
+    return { enviados: rows.length, total: all.length };
+  }
+  function historyData(rec) { try { return JSON.parse(rec.evolucao || '{}'); } catch (e) { return {}; } }
+
   /* ---------- financeiro ----------
      Recebimentos: planilha que a recepção também usa (só lança e vê se está pago).
      Financeiro: planilha só de admin e gerente (repasses, imposto, resumo do mês). */
-  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado'];
+  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado', 'status', 'vencimento'];
+  /* status: 'pago' (data = dia do pagamento) ou 'aberto' (cobrança lançada, ainda não paga; data fica vazia). Linha antiga sem status = pago. */
   const PRECO_HEADERS = ['area', 'nome', 'sessao', 'pacote', 'sessoes_pacote'];
   const REP_HEADERS = ['area', 'nome', 'valor_sessao'];
   const PAGO_HEADERS = ['id', 'mes', 'prof_email', 'prof_nome', 'sessoes', 'valor', 'pago_em', 'comprovante', 'obs', 'por'];
@@ -1057,9 +1138,10 @@
     if (!rec) return [];
     const rows = await G.getValues(rec, `Recebimentos!A2:${REC_COL}`);
     return rows.map((r, i) => toObj(REC_HEADERS, r, i + 2)).filter(r => r.id && (opts.all || !r.cancelado))
-      .filter(r => (!opts.patientId || r.paciente_id === opts.patientId) && (!opts.from || r.data >= opts.from) && (!opts.to || r.data <= opts.to))
-      .map(r => Object.assign(r, { valor: money(r.valor) }))
-      .sort((a, b) => (b.data + b.lancado_em).localeCompare(a.data + a.lancado_em));
+      .filter(r => (!opts.patientId || r.paciente_id === opts.patientId) && (!opts.from || (r.data || r.vencimento) >= opts.from) && (!opts.to || (r.data || r.vencimento) <= opts.to))
+      .map(r => Object.assign(r, { valor: money(r.valor), status: r.status === 'aberto' ? 'aberto' : 'pago' }))
+      .filter(r => !opts.status || r.status === opts.status)
+      .sort((a, b) => ((b.data || b.vencimento) + b.lancado_em).localeCompare((a.data || a.vencimento) + a.lancado_em));
   }
   async function addReceipt(G, cfg, input, who, staff) {
     if (!canRec(cfg, staff, who)) throw new Error('Sem permissão para lançar pagamento.');
@@ -1071,12 +1153,15 @@
     if (!input.paciente_id) throw new Error('Escolha o paciente.');
     if (input.tipo === 'sessao' && !input.referencia) throw new Error('Escolha a sessão.');
     if (input.tipo === 'pacote' && !/^\d{4}-\d{2}$/.test(input.referencia || '')) throw new Error('Escolha o mês do pacote.');
-    if (!FORMAS.includes(input.forma)) throw new Error('Escolha a forma de pagamento.');
-    const r = { id: uuid(), data: input.data || today(), paciente_id: input.paciente_id, paciente_nome: input.paciente_nome || '', tipo: input.tipo, referencia: input.referencia || '',
-      area: input.area || '', descricao: String(input.descricao || '').trim().slice(0, 200), valor: String(valor), forma: input.forma, obs: String(input.obs || '').trim().slice(0, 300),
+    const status = input.status === 'aberto' ? 'aberto' : 'pago';
+    if (status === 'pago' && !FORMAS.includes(input.forma)) throw new Error('Escolha a forma de pagamento.');
+    if (status === 'pago' && !/^\d{4}-\d{2}-\d{2}$/.test(input.data || '')) throw new Error('Informe a data do pagamento.');
+    await recHeaders(G, rec);
+    const r = { id: uuid(), status, vencimento: status === 'aberto' ? (input.vencimento || today()) : '', data: status === 'pago' ? input.data : '', paciente_id: input.paciente_id, paciente_nome: input.paciente_nome || '', tipo: input.tipo, referencia: input.referencia || '',
+      area: input.area || '', descricao: String(input.descricao || '').trim().slice(0, 200), valor: String(valor), forma: status === 'pago' ? input.forma : '', obs: String(input.obs || '').trim().slice(0, 300),
       lancado_por: who, lancado_em: new Date().toISOString(), nf_numero: '', nf_data: '', cancelado: '' };
     await G.appendValues(rec, `Recebimentos!A:${REC_COL}`, [toRow(REC_HEADERS, r)]);
-    if (r.tipo === 'sessao') {
+    if (r.tipo === 'sessao' && status === 'pago') {
       const [rk, ev] = r.referencia.split('|');
       if (cfg.ROOMS[rk] && ev) { try { await G.patchEvent(cfg.ROOMS[rk], ev, { extendedProperties: { private: { pago: r.id } } }); } catch (e) { /* a marca na agenda é só atalho */ } }
     }
@@ -1084,13 +1169,50 @@
   }
   async function cancelReceipt(G, cfg, r, who, staff) {
     const own = normEmail(r.lancado_por) === normEmail(who) && String(r.lancado_em).slice(0, 10) === new Date().toISOString().slice(0, 10);
-    if (!canFin(cfg, staff, who) && !own) throw new Error('Só administrador ou gerente desfaz um lançamento de outro dia ou de outra pessoa.');
+    const livre = r.status === 'aberto' && canRec(cfg, staff, who);   // cobrança em aberto: a recepção pode apagar
+    if (!canFin(cfg, staff, who) && !own && !livre) throw new Error('Pagamento já confirmado: só administrador ou gerente exclui (ou quem lançou, no mesmo dia).');
     const { rec } = await finIds(G, cfg);
     await G.updateValues(rec, `Recebimentos!${col(REC_HEADERS.indexOf('cancelado') + 1)}${r._row}`, [[new Date().toISOString() + ' ' + who]]);
     if (r.tipo === 'sessao') {
       const [rk, ev] = String(r.referencia).split('|');
       if (cfg.ROOMS[rk] && ev) { try { await G.patchEvent(cfg.ROOMS[rk], ev, { extendedProperties: { private: { pago: '' } } }); } catch (e) { /* */ } }
     }
+  }
+  async function recHeaders(G, rec) {
+    if (recHeaders.ok === rec) return;
+    const cur = (await G.getValues(rec, `Recebimentos!A1:${REC_COL}1`))[0] || [];
+    if (cur.length < REC_HEADERS.length) await G.updateValues(rec, `Recebimentos!A1:${REC_COL}1`, [REC_HEADERS]);
+    recHeaders.ok = rec;
+  }
+  /* Cobrança em aberto -> paga */
+  async function markPaid(G, cfg, r, input, who, staff) {
+    if (!canRec(cfg, staff, who)) throw new Error('Sem permissão para confirmar pagamento.');
+    if (r.status !== 'aberto') throw new Error('Esse lançamento já está pago.');
+    if (!FORMAS.includes(input.forma)) throw new Error('Escolha a forma de pagamento.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.data || '')) throw new Error('Informe a data do pagamento.');
+    const valor = input.valor === undefined || input.valor === '' ? r.valor : money(input.valor);
+    if (!(valor > 0)) throw new Error('Informe o valor recebido.');
+    const { rec } = await finIds(G, cfg);
+    await recHeaders(G, rec);
+    const v = Object.assign({}, r, { data: input.data, forma: input.forma, valor: String(valor), status: 'pago', obs: [r.obs, input.obs].filter(Boolean).join(' · ').slice(0, 300) });
+    await G.updateValues(rec, `Recebimentos!A${r._row}:${REC_COL}${r._row}`, [toRow(REC_HEADERS, v)]);
+    if (r.tipo === 'sessao') {
+      const [rk, ev] = String(r.referencia).split('|');
+      if (cfg.ROOMS[rk] && ev) { try { await G.patchEvent(cfg.ROOMS[rk], ev, { extendedProperties: { private: { pago: r.id } } }); } catch (e) { /* */ } }
+    }
+    return Object.assign(r, v, { valor });
+  }
+  /* Sessão cancelada: a cobrança em aberto dela some; se já estava paga, fica e avisa (crédito ou devolução). */
+  async function receiptsAfterCancel(G, cfg, refs) {
+    const { rec } = await finIds(G, cfg);
+    if (!rec || !refs.length) return { removidas: [], pagas: [] };
+    const list = (await listReceipts(G, cfg)).filter(r => r.tipo === 'sessao' && refs.includes(r.referencia));
+    const removidas = [], pagas = [];
+    for (const r of list) {
+      if (r.status === 'aberto') { await G.updateValues(rec, `Recebimentos!${col(REC_HEADERS.indexOf('cancelado') + 1)}${r._row}`, [[new Date().toISOString() + ' sessão cancelada']]); removidas.push(r); }
+      else pagas.push(r);
+    }
+    return { removidas, pagas };
   }
   async function setReceiptNF(G, cfg, r, numero, data, who, staff) {
     if (!canFin(cfg, staff, who)) throw new Error('Só administrador ou gerente registra a nota.');
@@ -1166,7 +1288,9 @@
   async function monthReport(G, cfg, ym, staff, who) {
     if (!canFin(cfg, staff, who)) throw new Error('Só administrador ou gerente vê o financeiro.');
     const { from, to } = monthRange(ym);
-    const [sessions, receipts, conf, paid, prices, patients] = await Promise.all([sessionsBetween(G, cfg, from, to), listReceipts(G, cfg, { from, to }), getFinConfig(G, cfg), listPaid(G, cfg, ym), getPrices(G, cfg), listPatients(G, cfg)]);
+    const [sessions, todos, conf, paid, prices, patients] = await Promise.all([sessionsBetween(G, cfg, from, to), listReceipts(G, cfg), getFinConfig(G, cfg), listPaid(G, cfg, ym), getPrices(G, cfg), listPatients(G, cfg)]);
+    const receipts = todos.filter(r => r.status === 'pago' && r.data >= from && r.data <= to);
+    const abertos = todos.filter(r => r.status === 'aberto');
     const repArea = a => { const r = conf.repasses.find(x => x.area === a) || conf.repasses.find(x => x.area === 'outros'); return r && !isNaN(r.valor_sessao) ? r.valor_sessao : 0; };
     const byProf = {};
     const now = Date.now();
@@ -1192,12 +1316,14 @@
     const repasses = profs.reduce((n, p) => n + p.valor, 0);
     /* a receber: sessão particular que já aconteceu (ou falta no dia) sem pagamento; pacote do mês sem pagamento */
     const pacById = {}; patients.forEach(p => { pacById[p.id] = p; });
-    const pendentes = sessions.filter(s => (s.status === 'realizada' || s.status === 'falta_dia') && !s.pago && (pacById[s.patientId] || {}).pagamento !== 'pacote' && (s.pagamento || 'particular') === 'particular')
+    const comLanc = new Set(todos.filter(r => r.tipo === 'sessao').map(r => r.referencia));
+    const pendentes = sessions.filter(s => (s.status === 'realizada' || s.status === 'falta_dia') && !s.pago && !comLanc.has(s.ref) && (pacById[s.patientId] || {}).pagamento !== 'pacote' && (s.pagamento || 'particular') === 'particular')
       .map(s => ({ tipo: 'sessao', patientId: s.patientId, patientName: s.patientName, ref: s.ref, start: s.start, status: s.status, area: areaOf(((staff.find(x => s.therapists[0] && normEmail(x.email) === normEmail(s.therapists[0].email)) || {}).especialidade)) }));
     const pacotesMes = {};
     sessions.forEach(s => { const p = pacById[s.patientId]; if (p && p.pagamento === 'pacote') pacotesMes[p.id] = p; });
-    Object.values(pacotesMes).forEach(p => { if (!receipts.some(r => r.tipo === 'pacote' && r.paciente_id === p.id && r.referencia === ym)) pendentes.push({ tipo: 'pacote', patientId: p.id, patientName: p.nome, ref: ym }); });
+    Object.values(pacotesMes).forEach(p => { if (!todos.some(r => r.tipo === 'pacote' && r.paciente_id === p.id && r.referencia === ym)) pendentes.push({ tipo: 'pacote', patientId: p.id, patientName: p.nome, ref: ym }); });
     pendentes.forEach(x => { x.valor = x.tipo === 'pacote' ? '' : priceFor(prices, x.area, 'sessao'); });
+    abertos.forEach(r => pendentes.unshift({ tipo: 'cobranca', rec: r, patientId: r.paciente_id, patientName: r.paciente_nome, ref: r.referencia, valor: r.valor, vencimento: r.vencimento }));
     return { ym, recebido, imposto_pct: isNaN(pct) ? '' : pct, imposto, repasses, resultado: Math.round((recebido - (imposto || 0) - repasses) * 100) / 100,
       receipts, profs, pendentes, semNF: receipts.filter(r => !r.nf_numero).length };
   }
@@ -1209,7 +1335,7 @@
     listPatients, savePatient, patientHistory, deletePatient, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
-    REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF,
+    REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };
   root.LM = api;
