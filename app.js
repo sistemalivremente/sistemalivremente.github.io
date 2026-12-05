@@ -370,7 +370,7 @@
 
   const stOf = a => LM.STATUS[LM.sessionStatus(a)];
   const evCls = a => ' s-' + stOf(a).cor;
-  const legenda = () => `<div class="legenda">${[['atend', 'Em atendimento'], ['fin', 'Finalizado'], ['falta', 'Falta não justificada'], ['just', 'Falta justificada'], ['canc', 'Cancelado (plano)']].map(([k, l]) => `<span><i class="s-${k}"></i>${l}</span>`).join('')}</div>`;
+  const legenda = () => `<div class="legenda">${[['atend', 'Em atendimento'], ['fin', 'Finalizado'], ['falta', 'Falta não justificada'], ['just', 'Falta justificada'], ['canc', 'Cancelado (plano)']].map(([k, l]) => `<span class="chip st-${k}"><i class="s-${k}"></i>${l}</span>`).join('')}</div>`;
   const evMark = a => (a.pago ? ' <span class="mk ok" aria-label="pago">R$</span>' : '') + evMark0(a);
   const evMark0 = a => a.conf === 'confirmada' ? ' <span class="mk ok" aria-label="confirmada">✓</span>' : a.conf === 'reagendar' ? ' <span class="mk re">reagendar</span>' : (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' <span class="mk no">' + (a.conf === 'cancelou' ? 'cancelou' : 'não vem') + '</span>' : '';
   function apptDetail(i) {
