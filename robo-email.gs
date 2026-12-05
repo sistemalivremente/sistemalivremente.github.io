@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.3';
+var VERSAO = '1.4';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -68,6 +68,7 @@ function doGet(e) {
   var q = (e && e.parameter) || {};
   if (q.a === 'ping') {
     var c = CacheService.getScriptCache();
+    if (q.e === '1') c.remove('evoSync');   // acabou de registrar evolução: atualiza a cor já
     if (!c.get('ping')) { c.put('ping', '1', 15); try { processar(q.s || ''); } catch (err) { /* registrado em ERRO */ } }
     return json_({ ok: true });
   }
@@ -103,6 +104,7 @@ function responder(token, acao, recado) {
     return { ok: true, status: a.status, titulo: 'Já estava registrado', msg: textoFeito_(a.status, quando) };
   }
   Calendar.Events.patch({ extendedProperties: { private: { conf: a.status, confBy: 'e-mail do responsável', confAt: new Date().toISOString(), confObs: recado } } }, alvo.sala.cal, alvo.ev.id);
+  semEvo_(p, alvo.ev.id, a.status !== 'confirmada');
   var pac = paciente_(ctx, p.patientId);
   var para = destinatarios_(pac);
   if (para.length && MailApp.getRemainingDailyQuota() > para.length + 1) {
@@ -143,6 +145,8 @@ function avisoCancelamento_(ids) {
       if (!ev || ev.status === 'cancelled' || !ev.start || !ev.start.dateTime || Date.parse(ev.end.dateTime) < agora) return;
       var p = priv_(ev);
       if (!/^\d{4}-/.test(p.mailSent || '') || p.conf === 'cancelou') return;   // só avisa quem recebeu o agendamento e não cancelou sozinho
+      var ped = Date.parse(p.avisoPed || '');
+      if (isNaN(ped) || agora - ped > 30 * 60000 || ped - agora > 5 * 60000) return;   // só a equipe marca a agenda: sem a marca recente, não manda
       cache.put('av' + partes[1], '1', 21600);
       var k = (p.seriesId || ev.id) + '|' + p.patientId;
       if (!grupos[k]) { grupos[k] = []; ordem.push(k); }
@@ -309,12 +313,57 @@ function processar(serieOk) {
     agendamentos_(ctx, typeof serieOk === 'string' ? serieOk : '');
     lembretes_(ctx);
     anamneses_(ctx);
+    try { evolucoes_(); } catch (e) { ctx.erro = ctx.erro || ('Status das sessões: ' + ((e && e.message) || e)); }
     prop_('ULTIMO', new Date().toISOString());
     prop_('ERRO', ctx.erro || '');
   } catch (err) {
     prop_('ERRO', String((err && err.message) || err).slice(0, 300));
     throw err;
   } finally { lock.releaseLock(); }
+}
+
+/* Pinta a sessão na agenda: evo=ok quando todos os profissionais evoluíram, evo=faltou quando alguém registrou falta.
+   Lê as planilhas de evolução de quem atende (a conta da clínica tem acesso a todas). */
+function evolucoes_() {
+  var cache = CacheService.getScriptCache();
+  if (cache.get('evoSync')) return;
+  cache.put('evoSync', '1', 240);
+  var eq = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Equipe').getDataRange().getDisplayValues();
+  var cab = eq[0] || [], iE = cab.indexOf('email'), iA = cab.indexOf('ativo'), iV = cab.indexOf('evolucao_id');
+  var reg = {};   // appt_id -> { email: 'ok' | 'faltou' }
+  eq.slice(1).forEach(function (r) {
+    if (!r[iV]) return;
+    try {
+      var v = SpreadsheetApp.openById(r[iV]).getSheetByName('Evolucoes').getDataRange().getDisplayValues();
+      var h = v[0] || [], iT = h.indexOf('tipo'), iP = h.indexOf('appt_id'), iPr = h.indexOf('presenca');
+      var dono = String(r[iE] || '').toLowerCase().trim();
+      v.slice(1).forEach(function (x) {
+        if (x[iT] !== 'registro' || !x[iP]) return;
+        reg[x[iP]] = reg[x[iP]] || {};
+        reg[x[iP]][dono] = x[iPr] === 'faltou' ? 'faltou' : 'ok';
+      });
+    } catch (e) { /* planilha sem acesso: pula */ }
+  });
+  var agora = Date.now();
+  salas_().forEach(function (s) {
+    listar_(s.cal, agora - 45 * DIA, agora + DIA).forEach(function (ev) {
+      var p = priv_(ev), r = reg[p.apptId];
+      if (!r || !ev.start || !ev.start.dateTime) return;
+      var ther = [];
+      try { ther = JSON.parse(p.ther || '[]').map(function (t) { return String(t.e || '').toLowerCase().trim(); }); } catch (e) { /* */ }
+      if (!ther.length) return;
+      var vals = ther.map(function (e) { return r[e] || ''; });
+      var novo = vals.indexOf('faltou') >= 0 ? 'faltou' : vals.every(function (x) { return x === 'ok'; }) ? 'ok' : '';
+      if (novo && novo !== (p.evo || '')) Calendar.Events.patch({ extendedProperties: { private: { evo: novo } } }, s.cal, ev.id);
+    });
+  });
+}
+
+/* Família cancelou ou pediu reagendamento: a sessão sai das evoluções pendentes do profissional. */
+function semEvo_(p, evId, sim) {
+  var ther = [];
+  try { ther = JSON.parse(p.ther || '[]'); } catch (e) { /* */ }
+  ther.forEach(function (t) { if (t.c) { try { Calendar.Events.patch({ extendedProperties: { private: { semEvo: sim ? '1' : '' } } }, t.c, evId); } catch (e) { /* segue */ } } });
 }
 
 function agendamentos_(ctx, serieOk) {

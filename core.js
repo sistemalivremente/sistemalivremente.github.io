@@ -206,6 +206,8 @@
         req('POST', `${SHEETS}/${id}/values/${enc(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values }),
       updateValues: (id, range, values) =>
         req('PUT', `${SHEETS}/${id}/values/${enc(range)}?valueInputOption=RAW`, { values }),
+      sheetMeta: id => req('GET', `${SHEETS}/${id}?fields=${enc('sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description,range,editors))')}`),
+      sheetsBatch: (id, requests) => req('POST', `${SHEETS}/${id}:batchUpdate`, { requests }),
 
       shareFile: async (fileId, email, role) => {
         try { await req('POST', `${DRIVE}/files/${fileId}/permissions?sendNotificationEmail=false`, { type: 'user', role, emailAddress: email }); }
@@ -410,6 +412,9 @@
         failed = failed.concat(await applyGrants(G, cfg, s.email, gs));
       }
     }
+    if ((existing && existing.perfil === 'admin') !== (person.perfil === 'admin')) {   // virou ou deixou de ser admin: atualiza quem edita a aba Equipe
+      try { await protectEquipe(G, cfg, everyone); } catch (e) { failed.push({ email, grant: { kind: 'sheet', id: cfg.SHEET_ID, label: 'proteção da aba Equipe' }, error: e.message }); }
+    }
     return { person, failed };
   }
 
@@ -422,6 +427,7 @@
     if (!p) throw new Error('Pessoa não encontrada.');
     const failed = await revokeDiff(G, cfg, p.email, grantsFor(p, staff, cfg), []);
     await G.updateValues(cfg.SHEET_ID, `Equipe!A${p._row}:${EQP_COL}${p._row}`, [staffRow(Object.assign({}, p, { ativo: false }))]);
+    if (p.perfil === 'admin') { try { await protectEquipe(G, cfg, staff.map(s => s === p ? Object.assign({}, p, { ativo: false }) : s)); } catch (e) { /* refeito no próximo Sincronizar */ } }
     return { failed };
   }
 
@@ -458,7 +464,27 @@
       say('Liberando acessos de ' + p.nome);
       failed = failed.concat(await applyGrants(G, cfg, p.email, grantsFor(p, staff, cfg)));
     }
+    say('Protegendo a lista da equipe');
+    try { await protectEquipe(G, cfg, staff); }
+    catch (e) { failed.push({ email: who, grant: { kind: 'sheet', id: cfg.SHEET_ID, label: 'proteção da aba Equipe' }, error: e.message }); }
     return { failed };
+  }
+
+  /* A aba Equipe guarda o perfil de cada um. Recepção e gerente editam a planilha (pacientes),
+     mas só administradores e a conta da clínica podem mexer nessa aba. */
+  async function protectEquipe(G, cfg, staff) {
+    const meta = await G.sheetMeta(cfg.SHEET_ID);
+    const aba = (meta.sheets || []).find(x => x.properties && x.properties.title === 'Equipe');
+    if (!aba) throw new Error('Aba Equipe não encontrada.');
+    const users = [...new Set(staff.filter(x => x.ativo && x.perfil === 'admin').map(x => normEmail(x.email)).concat(cfg.CLINIC_ACCOUNT ? [normEmail(cfg.CLINIC_ACCOUNT)] : []))];
+    const old = (aba.protectedRanges || []).find(r => r.description === 'lm-equipe');
+    const pr = { range: { sheetId: aba.properties.sheetId }, description: 'lm-equipe', warningOnly: false, editors: { users } };
+    if (old) {
+      const atual = ((old.editors || {}).users || []).map(normEmail).sort().join(',');
+      if (atual === users.slice().sort().join(',')) return false;
+      await G.sheetsBatch(cfg.SHEET_ID, [{ updateProtectedRange: { protectedRange: Object.assign({ protectedRangeId: old.protectedRangeId }, pr), fields: 'editors,warningOnly' } }]);
+    } else await G.sheetsBatch(cfg.SHEET_ID, [{ addProtectedRange: { protectedRange: pr } }]);
+    return true;
   }
 
   /* ---------- configuração inicial (rodar uma vez, com a conta da clínica) ---------- */
@@ -574,18 +600,29 @@
     return true;
   }
 
-  /* Pacote: quantas sessões já foram marcadas desde o início. */
-  async function packageUsage(G, cfg, patient) {
-    const from = toISO(patient.pacote_inicio || today(), '00:00');
-    const to = localISO(msOf(from) + 400 * DAY);
-    const now = Date.now();
-    let done = 0, booked = 0;
-    for (const r of ROOMS) {
-      const evs = await G.listEvents(cfg.ROOMS[r.key], from, to, { privateExtendedProperty: 'patientId=' + patient.id });
-      evs.forEach(e => { if (e.start && e.start.dateTime) { if (msOf(e.end.dateTime) <= now) done++; else booked++; } });
-    }
-    const total = Number(patient.pacote_sessoes) || 0;
-    return { total, done, booked, left: total - done - booked };
+  /* Pacote do mês, por profissional. Sessão paga como avulsa não entra no pacote.
+     Falta justificada e cancelada (plano) não gastam sessão do pacote. */
+  async function packageUsage(G, cfg, patient, ym) {
+    ym = ym || today().slice(0, 7);
+    const { from, to } = monthRange(ym);
+    const [sess, recs] = await Promise.all([sessionsBetween(G, cfg, from, to), listReceipts(G, cfg, { patientId: patient.id }).catch(() => [])]);
+    const mine = sess.filter(s => s.patientId === patient.id);
+    const avulsa = new Set(recs.filter(r => r.tipo === 'sessao').map(r => r.referencia));
+    const pacs = recs.filter(r => r.tipo === 'pacote' && r.referencia === ym);
+    const now = Date.now(), byProf = {};
+    mine.forEach(s => s.therapists.forEach(t => {
+      const k = normEmail(t.email);
+      const b = byProf[k] = byProf[k] || { email: t.email, nome: t.nome, feitas: 0, marcadas: 0, avulsas: 0 };
+      if (avulsa.has(s.ref) || s.pago) { b.avulsas++; return; }
+      const st = sessionStatus(s, now);
+      if (st === 'futura') b.marcadas++; else if (contaRepasse(st)) b.feitas++;
+    }));
+    pacs.filter(r => r.prof_email && !byProf[normEmail(r.prof_email)]).forEach(r => { byProf[normEmail(r.prof_email)] = { email: r.prof_email, nome: r.prof_nome || r.prof_email, feitas: 0, marcadas: 0, avulsas: 0 }; });
+    return Object.values(byProf).map(b => {
+      const meus = pacs.filter(r => r.prof_email ? normEmail(r.prof_email) === normEmail(b.email) : true);
+      const total = meus.reduce((n, r) => n + (Number(r.sessoes) || 0), 0) || (meus.length ? Number(patient.pacote_sessoes) || 0 : 0);
+      return Object.assign(b, { ym, lancado: meus.length > 0, pago: meus.length > 0 && meus.every(r => r.status === 'pago'), valor: meus.reduce((n, r) => n + (r.valor || 0), 0), total, left: total - b.feitas - b.marcadas });
+    }).sort(byName);
   }
 
   /* ---------- agenda ---------- */
@@ -609,7 +646,8 @@
           out.push(Object.assign(base, {
             apptId: p.apptId, patientName: p.patientName, patientId: p.patientId, therapists: ther,
             therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId, pagamento: p.pagamento || '', pagamentoInfo: p.pagInfo || '',
-            conf: CONF[p.conf] ? p.conf : '', confObs: p.confObs || '', confAt: p.confAt || '', pago: p.pago || ''
+            conf: CONF[p.conf] ? p.conf : '', confObs: p.confObs || '', confAt: p.confAt || '', pago: p.pago || '',
+            evo: p.evo || '', falta: p.falta || ''
           }));
         } else out.push(Object.assign(base, { manual: true, title: e.summary || 'Ocupado' }));
       });
@@ -747,6 +785,8 @@
   async function setConfirmation(G, cfg, appt, status, who) {
     if (status && !CONF[status]) throw new Error('Status inválido.');
     await G.patchEvent(cfg.ROOMS[appt.roomKey], appt.eventId, { extendedProperties: { private: { conf: status || '', confBy: status ? who : '', confAt: status ? new Date(Date.now()).toISOString() : '', confObs: '' } } });
+    const sem = ['nao_vem', 'cancelou', 'reagendar'].includes(status) ? '1' : '';
+    for (const t of appt.therapists || []) if (t.calId) { try { await G.patchEvent(t.calId, appt.eventId, { extendedProperties: { private: { semEvo: sem } } }); } catch (e) { /* segue */ } }
     return true;
   }
   /* Link do WhatsApp com a mensagem pronta. Devolve null se o número não der pra usar. */
@@ -782,7 +822,14 @@
       const evs = await G.listEvents(roomCal, appt.start, localISO(msOf(appt.start) + 400 * DAY), { privateExtendedProperty: 'seriesId=' + appt.seriesId });
       targets = evs.map(e => ({ eventId: e.id, cals: therOf(propsOf(e)).map(t => t.calId) }));
     }
-    if (beforeDelete) { try { await beforeDelete(targets.map(t => appt.roomKey + '.' + t.eventId)); } catch (e) { /* o aviso nunca impede o cancelamento */ } }
+    if (beforeDelete) {
+      try {
+        /* marca na agenda que foi a equipe que pediu: o robô só avisa a família se achar essa marca */
+        const ped = new Date(Date.now()).toISOString();
+        for (const t of targets) await G.patchEvent(roomCal, t.eventId, { extendedProperties: { private: { avisoPed: ped } } });
+        await beforeDelete(targets.map(t => appt.roomKey + '.' + t.eventId));
+      } catch (e) { /* o aviso nunca impede o cancelamento */ }
+    }
     for (const t of targets) {
       for (const c of t.cals) if (c) await G.deleteEvent(c, t.eventId);
       await G.deleteEvent(roomCal, t.eventId);
@@ -801,7 +848,7 @@
       return {
         start: e.start.dateTime, end: e.end.dateTime, title: e.summary || '', room: e.location || '', eventId: e.id,
         apptId: p.apptId || '', patientId: p.patientId || '', patientName: p.patientName || e.summary || '',
-        nascimento: p.nascimento || '', team: p.team || '', system: p.lm === '1'
+        nascimento: p.nascimento || '', team: p.team || '', system: p.lm === '1', roomKey: p.roomKey || '', semEvo: p.semEvo === '1'
       };
     });
   }
@@ -854,7 +901,7 @@
     const [ag, evs] = await Promise.all([therapistAgenda(G, calId, from, days + 1), listEvolutions(G, evoId)]);
     const done = new Set(evs.filter(e => e.tipo === 'registro').map(e => e.appt_id));
     const now = Date.now();
-    const pending = ag.filter(a => a.system && a.apptId && msOf(a.start) <= now && !done.has(a.apptId)).map(a => {
+    const pending = ag.filter(a => a.system && a.apptId && !a.semEvo && msOf(a.start) <= now && !done.has(a.apptId)).map(a => {
       const limite = addDays(localParts(msOf(a.start)).date, prazo);
       const fim = msOf(toISO(limite, '23:59'));
       const atraso = now > fim ? Math.ceil((now - fim) / DAY) : 0;
@@ -1049,7 +1096,7 @@
   /* ---------- financeiro ----------
      Recebimentos: planilha que a recepção também usa (só lança e vê se está pago).
      Financeiro: planilha só de admin e gerente (repasses, imposto, resumo do mês). */
-  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado', 'status', 'vencimento'];
+  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado', 'status', 'vencimento', 'prof_email', 'prof_nome', 'sessoes'];
   /* status: 'pago' (data = dia do pagamento) ou 'aberto' (cobrança lançada, ainda não paga; data fica vazia). Linha antiga sem status = pago. */
   const PRECO_HEADERS = ['area', 'nome', 'sessao', 'pacote', 'sessoes_pacote'];
   const REP_HEADERS = ['area', 'nome', 'valor_sessao'];
@@ -1153,13 +1200,17 @@
     if (!input.paciente_id) throw new Error('Escolha o paciente.');
     if (input.tipo === 'sessao' && !input.referencia) throw new Error('Escolha a sessão.');
     if (input.tipo === 'pacote' && !/^\d{4}-\d{2}$/.test(input.referencia || '')) throw new Error('Escolha o mês do pacote.');
+    if (input.tipo === 'pacote' && !input.prof_email) throw new Error('Escolha o profissional do pacote.');
+    const sessoes = input.tipo === 'pacote' ? Number(input.sessoes) : 0;
+    if (input.tipo === 'pacote' && !(sessoes >= 1 && sessoes <= 31)) throw new Error('Informe quantas sessões o pacote cobre.');
     const status = input.status === 'aberto' ? 'aberto' : 'pago';
     if (status === 'pago' && !FORMAS.includes(input.forma)) throw new Error('Escolha a forma de pagamento.');
     if (status === 'pago' && !/^\d{4}-\d{2}-\d{2}$/.test(input.data || '')) throw new Error('Informe a data do pagamento.');
     await recHeaders(G, rec);
     const r = { id: uuid(), status, vencimento: status === 'aberto' ? (input.vencimento || today()) : '', data: status === 'pago' ? input.data : '', paciente_id: input.paciente_id, paciente_nome: input.paciente_nome || '', tipo: input.tipo, referencia: input.referencia || '',
       area: input.area || '', descricao: String(input.descricao || '').trim().slice(0, 200), valor: String(valor), forma: status === 'pago' ? input.forma : '', obs: String(input.obs || '').trim().slice(0, 300),
-      lancado_por: who, lancado_em: new Date().toISOString(), nf_numero: '', nf_data: '', cancelado: '' };
+      lancado_por: who, lancado_em: new Date().toISOString(), nf_numero: '', nf_data: '', cancelado: '',
+      prof_email: input.tipo === 'pacote' ? normEmail(input.prof_email) : '', prof_nome: input.tipo === 'pacote' ? String(input.prof_nome || '') : '', sessoes: sessoes ? String(sessoes) : '' };
     await G.appendValues(rec, `Recebimentos!A:${REC_COL}`, [toRow(REC_HEADERS, r)]);
     if (r.tipo === 'sessao' && status === 'pago') {
       const [rk, ev] = r.referencia.split('|');
@@ -1231,19 +1282,50 @@
         if (!e.start || !e.start.dateTime || e.status === 'cancelled') return;
         const p = propsOf(e);
         out.push({ roomKey: r.key, eventId: e.id, ref: r.key + '|' + e.id, start: e.start.dateTime, end: e.end.dateTime, patientId: p.patientId, patientName: p.patientName,
-          pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '' });
+          pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '', evo: p.evo || '', falta: p.falta || '' });
       });
     }));
     return out.sort((a, b) => msOf(a.start) - msOf(b.start));
   }
   /* realizada | falta_dia (profissional recebe) | justificada (não recebe) | futura */
+  /* Status da sessão:
+     futura / realizada  -> azul (em atendimento), profissional ainda não evoluiu
+     finalizada          -> verde, evolução feita
+     falta_dia           -> roxo, falta não justificada (profissional recebe)
+     justificada         -> amarelo, falta justificada (não recebe, tem reposição)
+     cancelada           -> vermelho, só plano de saúde: qualquer falta (não recebe)
+     A falta marcada à mão (admin/recepção) vale mais que a regra das 24h. */
   function sessionStatus(s, now) {
-    if (msOf(s.start) > (now || Date.now())) return 'futura';
-    if (['nao_vem', 'cancelou', 'reagendar'].includes(s.conf)) {
+    let st = '';
+    if (s.falta === 'just') st = 'justificada';
+    else if (s.falta === 'injust') st = 'falta_dia';
+    else if (['nao_vem', 'cancelou', 'reagendar'].includes(s.conf)) {
       const at = Date.parse(s.confAt || '');
-      return !isNaN(at) && msOf(s.start) - at >= ANTECEDENCIA ? 'justificada' : 'falta_dia';
-    }
-    return 'realizada';
+      st = !isNaN(at) && msOf(s.start) - at >= ANTECEDENCIA ? 'justificada' : 'falta_dia';
+    } else if (s.evo === 'faltou') st = 'falta_dia';
+    else if (s.evo === 'ok') st = 'finalizada';
+    else st = msOf(s.start) > (now || Date.now()) ? 'futura' : 'realizada';
+    if (s.pagamento === 'plano' && (st === 'justificada' || st === 'falta_dia')) st = 'cancelada';
+    return st;
+  }
+  const STATUS = {
+    futura: { cor: 'atend', nome: 'Agendado' }, realizada: { cor: 'atend', nome: 'Em atendimento' }, finalizada: { cor: 'fin', nome: 'Finalizado' },
+    falta_dia: { cor: 'falta', nome: 'Falta não justificada' }, justificada: { cor: 'just', nome: 'Falta justificada' }, cancelada: { cor: 'canc', nome: 'Cancelado' }
+  };
+  const contaRepasse = st => st === 'realizada' || st === 'finalizada' || st === 'falta_dia';
+  /* Marca a falta à mão: 'just' (justificada), 'injust' (não justificada) ou '' (volta pra regra automática). */
+  async function setFalta(G, cfg, appt, tipo, who, staff) {
+    if (!canRec(cfg, staff, who)) throw new Error('Sem permissão para marcar falta.');
+    if (!['just', 'injust', ''].includes(tipo)) throw new Error('Opção inválida.');
+    await G.patchEvent(cfg.ROOMS[appt.roomKey], appt.eventId, { extendedProperties: { private: { falta: tipo, faltaBy: tipo ? who : '', faltaAt: tipo ? new Date().toISOString() : '' } } });
+    /* falta marcada: tira a pendência de evolução do profissional */
+    for (const t of appt.therapists || []) if (t.calId) { try { await G.patchEvent(t.calId, appt.eventId, { extendedProperties: { private: { semEvo: tipo ? '1' : '' } } }); } catch (e) { /* segue */ } }
+  }
+  /* Evolução feita (ok) ou paciente faltou: pinta a sessão na agenda. O robô também faz isso a cada 10 min. */
+  async function markEvo(G, cfg, roomKey, eventId, valor) {
+    if (!cfg.ROOMS[roomKey] || !eventId) return false;
+    try { await G.patchEvent(cfg.ROOMS[roomKey], eventId, { extendedProperties: { private: { evo: valor } } }); return true; }
+    catch (e) { return false; }   // terapeuta só lê a agenda das salas: o robô marca depois
   }
   const monthRange = ym => { const [y, m] = ym.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return { from: `${ym}-01`, to: `${ym}-${pad(last)}` }; };
 
@@ -1300,8 +1382,8 @@
       s.therapists.forEach(t => {
         const pf = staff.find(x => normEmail(x.email) === normEmail(t.email)) || { email: t.email, nome: t.nome, especialidade: '' };
         const k = normEmail(pf.email);
-        const b = byProf[k] = byProf[k] || { email: pf.email, nome: pf.nome, area: areaOf(pf.especialidade), realizadas: 0, faltas_dia: 0, justificadas: 0, futuras: 0, sessoes: [] };
-        if (st === 'realizada') b.realizadas++; else if (st === 'falta_dia') b.faltas_dia++; else if (st === 'justificada') b.justificadas++; else b.futuras++;
+        const b = byProf[k] = byProf[k] || { email: pf.email, nome: pf.nome, area: areaOf(pf.especialidade), realizadas: 0, faltas_dia: 0, justificadas: 0, canceladas: 0, futuras: 0, sessoes: [] };
+        if (st === 'realizada' || st === 'finalizada') b.realizadas++; else if (st === 'falta_dia') b.faltas_dia++; else if (st === 'justificada') b.justificadas++; else if (st === 'cancelada') b.canceladas++; else b.futuras++;
         b.sessoes.push({ start: s.start, patientName: s.patientName, status: st });
       });
     });
@@ -1314,15 +1396,25 @@
     const pct = money(conf.imposto_pct);
     const imposto = isNaN(pct) ? null : Math.round(recebido * pct) / 100;
     const repasses = profs.reduce((n, p) => n + p.valor, 0);
-    /* a receber: sessão particular que já aconteceu (ou falta no dia) sem pagamento; pacote do mês sem pagamento */
+    /* a receber: sessão particular que já aconteceu (ou falta no dia) sem pagamento e fora de pacote;
+       pacote do mês por profissional sem lançamento */
     const pacById = {}; patients.forEach(p => { pacById[p.id] = p; });
     const comLanc = new Set(todos.filter(r => r.tipo === 'sessao').map(r => r.referencia));
-    const pendentes = sessions.filter(s => (s.status === 'realizada' || s.status === 'falta_dia') && !s.pago && !comLanc.has(s.ref) && (pacById[s.patientId] || {}).pagamento !== 'pacote' && (s.pagamento || 'particular') === 'particular')
-      .map(s => ({ tipo: 'sessao', patientId: s.patientId, patientName: s.patientName, ref: s.ref, start: s.start, status: s.status, area: areaOf(((staff.find(x => s.therapists[0] && normEmail(x.email) === normEmail(s.therapists[0].email)) || {}).especialidade)) }));
+    const areaProf = email => areaOf(((staff.find(x => normEmail(x.email) === normEmail(email)) || {}).especialidade));
+    const cobre = (s, email) => todos.some(r => r.tipo === 'pacote' && r.paciente_id === s.patientId && r.referencia === s.start.slice(0, 7) && (!r.prof_email || normEmail(r.prof_email) === normEmail(email)));
+    const pendentes = sessions.filter(s => (contaRepasse(s.status)) && !s.pago && !comLanc.has(s.ref) && (pacById[s.patientId] || {}).pagamento !== 'pacote' && (s.pagamento || 'particular') === 'particular' && !s.therapists.some(t => cobre(s, t.email)))
+      .map(s => ({ tipo: 'sessao', patientId: s.patientId, patientName: s.patientName, ref: s.ref, start: s.start, status: s.status, area: areaProf(s.therapists[0] && s.therapists[0].email) }));
     const pacotesMes = {};
-    sessions.forEach(s => { const p = pacById[s.patientId]; if (p && p.pagamento === 'pacote') pacotesMes[p.id] = p; });
-    Object.values(pacotesMes).forEach(p => { if (!todos.some(r => r.tipo === 'pacote' && r.paciente_id === p.id && r.referencia === ym)) pendentes.push({ tipo: 'pacote', patientId: p.id, patientName: p.nome, ref: ym }); });
-    pendentes.forEach(x => { x.valor = x.tipo === 'pacote' ? '' : priceFor(prices, x.area, 'sessao'); });
+    sessions.forEach(s => {
+      const p = pacById[s.patientId];
+      if (!p || p.pagamento !== 'pacote' || comLanc.has(s.ref) || s.pago || !(contaRepasse(s.status) || s.status === 'futura')) return;
+      s.therapists.forEach(t => {
+        const k = p.id + '|' + normEmail(t.email);
+        if (!pacotesMes[k] && !cobre(s, t.email)) pacotesMes[k] = { tipo: 'pacote', patientId: p.id, patientName: p.nome, ref: ym, prof_email: t.email, prof_nome: t.nome, area: areaProf(t.email) };
+      });
+    });
+    Object.values(pacotesMes).forEach(x => pendentes.push(x));
+    pendentes.forEach(x => { x.valor = priceFor(prices, x.area, x.tipo === 'pacote' ? 'pacote' : 'sessao'); });
     abertos.forEach(r => pendentes.unshift({ tipo: 'cobranca', rec: r, patientId: r.paciente_id, patientName: r.paciente_nome, ref: r.referencia, valor: r.valor, vencimento: r.vencimento }));
     return { ym, recebido, imposto_pct: isNaN(pct) ? '' : pct, imposto, repasses, resultado: Math.round((recebido - (imposto || 0) - repasses) * 100) / 100,
       receipts, profs, pendentes, semNF: receipts.filter(r => !r.nf_numero).length };
@@ -1332,7 +1424,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,

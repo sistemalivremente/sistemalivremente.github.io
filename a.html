@@ -62,27 +62,35 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
     });
     return d;
   }
-  function guarda(form) { try { localStorage.setItem(KEY, JSON.stringify(coleta(form))); } catch (e) { /* sem armazenamento: segue */ } }
+  /* rascunho fica no aparelho por no máximo 24h */
+  var VALE = 24 * 3600000;
+  function guarda(form) { try { localStorage.setItem(KEY, JSON.stringify({ em: Date.now(), d: coleta(form) })); } catch (e) { /* sem armazenamento: segue */ } }
+  function apaga() { try { localStorage.removeItem(KEY); } catch (e) { /* */ } }
   function restaura(form) {
-    var d; try { d = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { d = null; }
-    if (!d) return;
+    var x; try { x = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { x = null; }
+    if (!x || !x.em || Date.now() - x.em > VALE) { apaga(); return false; }
+    var d = x.d || {};
     Object.keys(d).forEach(function (k) {
       if (k === 'marcos') { (d.marcos || []).forEach(function (r, i) { var el = form.elements['m_' + i + '_idade']; if (el) el.value = r.idade || ''; }); return; }
       var v = d[k], els = form.querySelectorAll('[name="' + k + '"]');
       [].forEach.call(els, function (el) { if (el.type === 'checkbox' || el.type === 'radio') el.checked = Array.isArray(v) ? v.indexOf(el.value) >= 0 : el.value === v; else el.value = v || ''; });
     });
+    return true;
   }
   fetch(BASE + '?a=anam_info&t=' + encodeURIComponent(T), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
     if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
     document.getElementById('cn').textContent = d.clinica.nome;
     var pn = d.paciente.nome.split(' ')[0];
-    var h = '<div class="card intro"><p>Olá! Esta é a ficha de anamnese de <b>' + esc(d.paciente.nome) + '</b>.</p><p>Ela ajuda a equipe a conhecer ' + esc(pn) + ' antes do atendimento. Responda do seu jeito, sem pressa. Se não souber alguma coisa, pode deixar em branco.</p><p class="hint">Suas respostas ficam salvas neste aparelho enquanto você preenche. Só vão para a clínica quando você tocar em <b>Enviar</b> no final.</p></div>';
+    var h = '<div class="card intro"><p>Olá! Esta é a ficha de anamnese de <b>' + esc(d.paciente.nome) + '</b>.</p><p>Ela ajuda a equipe a conhecer ' + esc(pn) + ' antes do atendimento. Responda do seu jeito, sem pressa. Se não souber alguma coisa, pode deixar em branco.</p><p class="hint">Suas respostas ficam salvas neste aparelho por até 24 horas enquanto você preenche. Só vão para a clínica quando você tocar em <b>Enviar</b> no final.</p><div id="rasc"></div></div>';
     h += '<form id="ff" novalidate>' + F.ANAM.concat([F.DIA]).map(secao).join('') +
       '<div class="card"><button type="submit" class="go" id="go">Enviar ficha</button><div id="res"></div><p class="save">Depois de enviar, não dá pra mudar pelo link. Se precisar, fale com a clínica.</p></div></form>' +
       '<div class="foot">' + esc([d.clinica.telefone, d.clinica.instagram].filter(String).join(' · ')) + '</div>';
     m.innerHTML = h;
     var form = document.getElementById('ff');
-    restaura(form);
+    if (restaura(form)) {
+      document.getElementById('rasc').innerHTML = '<p class="hint">Continuamos de onde você parou. <button type="button" id="apagar" style="background:none;border:0;color:inherit;text-decoration:underline;padding:0;font:inherit;cursor:pointer">Apagar e começar de novo</button></p>';
+      document.getElementById('apagar').addEventListener('click', function () { if (!confirm('Apagar as respostas preenchidas neste aparelho?')) return; apaga(); form.reset(); document.getElementById('rasc').innerHTML = ''; });
+    }
     form.addEventListener('input', function () { guarda(form); });
     form.addEventListener('change', function () { guarda(form); });
     form.addEventListener('submit', function (ev) {
@@ -92,7 +100,7 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
       g.disabled = true; g.textContent = 'Enviando...'; res.innerHTML = '';
       fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'anam', t: T, dados: dados }) })
         .then(function (r) { return r.json(); }).then(function (r) {
-          if (r.ok) { try { localStorage.removeItem(KEY); } catch (e) { /* */ } msg(r.titulo, r.msg, true); return; }
+          if (r.ok) { apaga(); msg(r.titulo, r.msg, true); return; }
           if (/já enviada|vencido|trocado|inválido/i.test(r.titulo || '')) { msg(r.titulo, r.msg); return; }
           g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não deu certo. Tente de novo.') + '</p>';
         }).catch(function () { g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">Não deu certo agora. Suas respostas continuam aqui. Tente de novo em instantes.</p>'; });

@@ -310,7 +310,7 @@
         <div class="card kpi"><div class="l">Salas sem uso</div><div class="v">${LM.ROOMS.length - used.size}<small> de ${LM.ROOMS.length}</small></div></div>
         <div class="card kpi"><div class="l">${isToday ? 'Próximo' : 'Primeiro'}</div><div class="v" style="font-size:1.1rem">${(isToday ? next : sys[0]) ? hhmm((isToday ? next : sys[0]).start) + ' <small>' + esc(LM.patientLabel((isToday ? next : sys[0]).patientName)) + '</small>' : '<small>nenhum</small>'}</div></div>
       </div>
-      ${schedGrid(items)}
+      ${legenda()}${schedGrid(items)}
       <div class="mlist">${LM.ROOMS.map((r, ri) => {
         const mine = items.map((a, i) => [a, i]).filter(([a]) => a.roomKey === r.key);
         return `<div class="card pad"><h3 style="display:flex;align-items:center;gap:8px"><span class="dot c${ri}" style="width:9px;height:9px;border-radius:50%;display:inline-block"></span>${esc(r.label)}<span class="sp" style="flex:1"></span><span class="chip ${mine.length ? '' : 'green'}">${mine.length ? mine.length + ' no dia' : 'livre'}</span></h3>
@@ -321,7 +321,7 @@
   }
   function evCard(a, i, ri) {
     if (a.manual) return `<div class="ev manual" style="position:static;padding:10px 12px"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}</span><b>${esc(a.title)}</b><span class="pr">Criado direto no Google Agenda</span></div>`;
-    return `<button class="ev c${ri}${evCls(a)}" style="position:static;width:100%;padding:10px 12px" data-act="appt" data-i="${i}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b><span class="pr">${esc(a.therapistName)}</span></button>`;
+    return `<button class="ev${evCls(a)}" style="position:static;width:100%;padding:10px 12px" data-act="appt" data-i="${i}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b><span class="pr">${esc(a.therapistName)}</span><span class="st">${esc(stOf(a).nome)}</span></button>`;
   }
   function schedGrid(items) {
     const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
@@ -341,7 +341,7 @@
         const s = toMin(hhmm(a.start)), e = toMin(hhmm(a.end)) || 1440;
         const top = (s - start) * PX, h = Math.max(26, (e - s) * PX - 3);
         if (a.manual) return `<div class="ev manual" style="top:${top}px;height:${h}px" title="${esc(a.title)}"><span class="tm">${hhmm(a.start)}</span> <b>${esc(a.title)}</b></div>`;
-        return `<button class="ev c${ri}${evCls(a)}" style="top:${top}px;height:${h}px" data-act="appt" data-i="${i}" title="${esc(a.patientName + ' · ' + a.therapistName + (a.conf ? ' · ' + LM.CONF[a.conf] : ''))}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b>${h > 50 ? `<span class="pr">${esc(a.therapistName)}</span>` : ''}</button>`;
+        return `<button class="ev${evCls(a)}" style="top:${top}px;height:${h}px" data-act="appt" data-i="${i}" title="${esc(a.patientName + ' · ' + a.therapistName + ' · ' + stOf(a).nome + (a.conf ? ' · ' + LM.CONF[a.conf] : ''))}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}${evMark(a)}</span><b>${esc(a.patientName)}</b>${h > 50 ? `<span class="pr">${esc(a.therapistName)}</span>` : ''}</button>`;
       }).join('');
       return `<div class="colr" style="height:${H}px">${lines}${nowLine}${evs}</div>`;
     }).join('');
@@ -349,7 +349,9 @@
       <div class="body"><div class="times" style="height:${H}px">${times}</div>${cols}</div></div>`;
   }
 
-  const evCls = a => (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' off' : '';
+  const stOf = a => LM.STATUS[LM.sessionStatus(a)];
+  const evCls = a => ' s-' + stOf(a).cor;
+  const legenda = () => `<div class="legenda">${[['atend', 'Em atendimento'], ['fin', 'Finalizado'], ['falta', 'Falta não justificada'], ['just', 'Falta justificada'], ['canc', 'Cancelado (plano)']].map(([k, l]) => `<span><i class="s-${k}"></i>${l}</span>`).join('')}</div>`;
   const evMark = a => (a.pago ? ' <span class="mk ok" aria-label="pago">R$</span>' : '') + evMark0(a);
   const evMark0 = a => a.conf === 'confirmada' ? ' <span class="mk ok" aria-label="confirmada">✓</span>' : a.conf === 'reagendar' ? ' <span class="mk re">reagendar</span>' : (a.conf === 'cancelou' || a.conf === 'nao_vem') ? ' <span class="mk no">' + (a.conf === 'cancelou' ? 'cancelou' : 'não vem') + '</span>' : '';
   function apptDetail(i) {
@@ -360,9 +362,12 @@
         <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}
           <div><button class="btn small" style="margin-top:6px" data-act="ther-swap" data-i="${i}">Trocar profissional</button></div></dd>
         <dt>Atendimento</dt><dd>${pagChip(a.pagamento, a.pagamentoInfo) || '<span class="muted">não informado</span>'}</dd>
+        <dt>Status</dt><dd><span class="chip st-${stOf(a).cor}">${esc(stOf(a).nome)}</span>${a.falta ? ' <span class="fine">(marcado à mão)</span>' : ''}
+          <div class="fine" style="margin-top:6px">${a.pagamento === 'plano' ? 'Plano de saúde: qualquer falta fica como cancelado.' : 'Faltou? Marque se foi justificada (atestado, imprevisto sério) ou não.'}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${a.falta !== 'just' ? `<button class="btn small" data-act="falta" data-i="${i}" data-t="just">${a.pagamento === 'plano' ? 'Faltou' : 'Falta justificada'}</button>` : ''}${a.falta !== 'injust' && a.pagamento !== 'plano' ? `<button class="btn small" data-act="falta" data-i="${i}" data-t="injust">Falta não justificada</button>` : ''}${a.falta ? `<button class="btn small ghost" data-act="falta" data-i="${i}" data-t="">Desfazer</button>` : ''}</div></dd>
         <dt>Confirmação</dt><dd>${confChip(a.conf)}${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</dd>
         <dt>Pagamento</dt><dd>${a.pago ? '<span class="chip green">✓ Pago</span>' : a.pagamento === 'pacote' ? '<span class="chip violet">Pacote</span> <span class="fine">pago no mês</span>' : a.pagamento === 'plano' ? '<span class="chip">Plano</span>' : '<span class="chip amber">Não pago</span>'}
-          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" data-ref="${esc(a.roomKey + '|' + a.eventId)}">Lançar pagamento</button>` : ''}</dd>
+          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" ${a.pagamento === 'pacote' ? `data-prof="${esc((a.therapists[0] || {}).email || '')}"` : `data-ref="${esc(a.roomKey + '|' + a.eventId)}"`}>${a.pagamento === 'pacote' ? 'Lançar pacote' : 'Lançar pagamento'}</button>` : ''}</dd>
         ${a.seriesId ? '<dt>Repetição</dt><dd>Faz parte de uma série semanal</dd>' : ''}
       </dl>`,
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
@@ -370,6 +375,13 @@
        <span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
   }
 
+  async function marcaFalta(i, tipo) {
+    const a = S.items[i]; if (!a) return;
+    S.role.staff = S.role.staff || await LM.listStaff(S.G, cfg);
+    try { await LM.setFalta(S.G, cfg, a, tipo, S.user.email, S.role.staff); } catch (e) { return toast(e.message, true); }
+    closeModal(); toast(tipo === 'just' ? (a.pagamento === 'plano' ? 'Marcado como cancelado (plano).' : 'Marcada como falta justificada.') : tipo === 'injust' ? 'Marcada como falta não justificada.' : 'Voltou para o automático.');
+    viewAgenda().catch(fail);
+  }
   function profOptions(list) {
     return '<option value="" disabled selected hidden>Selecione o profissional</option>' + list.map(s => `<option value="${esc(s.email)}">${esc(s.nome)}${s.especialidade ? ' · ' + esc(s.especialidade) : ''}</option>`).join('');
   }
@@ -494,8 +506,8 @@
           <div class="field"><label>Nº da carteirinha</label><input name="carteirinha" value="${esc(p.carteirinha || '')}"></div>
           <div class="field"><label>Validade</label><input type="date" name="validade_carteirinha" value="${esc(p.validade_carteirinha || '')}"></div></div></div>
         <div id="pag-pacote" class="${pag === 'pacote' ? '' : 'hidden'}"><div class="grid2">
-          <div class="field"><label>Sessões no pacote <span class="req">*</span></label><input type="number" min="1" max="200" name="pacote_sessoes" value="${esc(p.pacote_sessoes || '')}"></div>
-          <div class="field"><label>Início do pacote</label><input type="date" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"></div></div>
+          <div class="field"><label>Sessões por mês (padrão) <span class="req">*</span></label><input type="number" min="1" max="200" name="pacote_sessoes" value="${esc(p.pacote_sessoes || '4')}"></div>
+          <div class="field"><input type="hidden" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"><p class="fine" style="margin:22px 0 0">Cada pacote é lançado em Pagamentos, por profissional, com o valor e as sessões que ele cobre.</p></div></div>
           <div id="pacuso"></div></div>
       </fieldset>
       ${p.id && isAdmin() ? `<fieldset class="fs"><legend>Histórico clínico</legend><p class="fine" style="margin:0 0 10px">Paciente mudou de terapeuta ou começou outra terapia? Libere a anamnese e as evoluções anteriores pro novo profissional ler. Ele não consegue alterar nada.</p><button type="button" class="btn small" data-act="hist-open" data-p="${esc(p.id)}">Liberar histórico pra um profissional</button></fieldset>` : ''}
@@ -507,9 +519,11 @@
     if (p.id) paintAnamBox(p);
     if (p.id) paintPayBox(p);
     if (p.id && pag === 'pacote') {
-      LM.packageUsage(S.G, cfg, p).then(u => {
-        const el = document.getElementById('pacuso');
-        if (el) el.innerHTML = `<div class="note ${u.left <= 0 ? 'bad' : u.left <= 2 ? 'warn' : 'info'}">Pacote: <b>${u.done}</b> realizadas, <b>${u.booked}</b> marcadas, <b>${Math.max(0, u.left)}</b> ${u.left === 1 ? 'restante' : 'restantes'} de ${u.total}.${u.left < 0 ? ' Passou do pacote em ' + (-u.left) + '.' : ''}</div>`;
+      LM.packageUsage(S.G, cfg, p).then(list => {
+        const el = document.getElementById('pacuso'); if (!el) return;
+        el.innerHTML = list.length ? `<div class="sec-title" style="margin-top:4px">Pacotes de ${ymLabel(ymNow())}</div>` + list.map(u => !u.lancado
+          ? `<div class="note warn">${esc(u.nome)}: sem pacote lançado. ${u.feitas} feita${u.feitas === 1 ? '' : 's'}, ${u.marcadas} marcada${u.marcadas === 1 ? '' : 's'}${u.avulsas ? ', ' + u.avulsas + ' avulsa' + (u.avulsas === 1 ? '' : 's') + ' paga' + (u.avulsas === 1 ? '' : 's') : ''}.</div>`
+          : `<div class="note ${u.left < 0 ? 'bad' : u.left <= 1 ? 'warn' : 'info'}">${esc(u.nome)}: pacote de <b>${u.total}</b> (${brl(u.valor)}${u.pago ? ', pago' : ', a pagar'}). <b>${u.feitas}</b> feita${u.feitas === 1 ? '' : 's'}, <b>${u.marcadas}</b> marcada${u.marcadas === 1 ? '' : 's'}, <b>${Math.max(0, u.left)}</b> sobrando.${u.avulsas ? ' Fora do pacote: ' + u.avulsas + ' avulsa' + (u.avulsas === 1 ? '' : 's') + '.' : ''}${u.left < 0 ? ' Passou do pacote em ' + (-u.left) + '.' : ''}</div>`).join('') : '<p class="fine">Nenhuma sessão neste mês ainda.</p>';
       }).catch(() => {});
     }
   }
@@ -625,8 +639,8 @@
   const ymNow = () => LM.today().slice(0, 7);
   const ymLabel = ym => { const [y, m] = ym.split('-'); return ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][+m - 1] + ' de ' + y; };
   const ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + String(m).padStart(2, '0'); };
-  const ST_LABEL = { realizada: 'realizada', falta_dia: 'falta no dia', justificada: 'falta avisada', futura: 'marcada' };
-  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) : r.tipo === 'sessao' ? 'Sessão' + (r.descricao ? ' de ' + r.descricao : '') : (r.descricao || 'Outro');
+  const ST_LABEL = { realizada: 'em atendimento', finalizada: 'finalizada', falta_dia: 'falta não justificada', justificada: 'falta justificada', cancelada: 'cancelada (plano)', futura: 'marcada' };
+  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) + (r.prof_nome ? ' · ' + r.prof_nome : '') + (r.sessoes ? ' · ' + r.sessoes + ' sess.' : '') : r.tipo === 'sessao' ? 'Sessão' + (r.descricao ? ' de ' + r.descricao : '') : (r.descricao || 'Outro');
   async function paintPayBox(p) {
     const el = document.getElementById('paybox'); if (!el) return;
     let list = [];
@@ -634,9 +648,7 @@
     catch (e) { el.innerHTML = '<p class="fine" style="margin:0 0 10px">A planilha de recebimentos ainda não foi criada. A conta da clínica precisa entrar no sistema e clicar em Equipe > Sincronizar acessos.</p>'; return; }
     if (!document.getElementById('paybox')) return;
     S._payList = list; S._payPac = p;
-    const ym = ymNow();
-    const pacP = list.find(r => r.tipo === 'pacote' && r.referencia === ym);
-    const pac = p.pagamento === 'pacote' ? (pacP && pacP.status === 'pago' ? `<div class="note ok" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: pago.</div>` : `<div class="note warn" style="margin:0 0 10px">Pacote de ${ymLabel(ym)}: ${pacP ? 'cobrança lançada, ainda não paga' : 'sem lançamento'}.</div>`) : '';
+    const pac = '';   // situação do pacote aparece por profissional, logo acima
     const aberto = list.filter(r => r.status === 'aberto').reduce((n, r) => n + (r.valor || 0), 0);
     el.innerHTML = pac + (aberto ? `<div class="note warn" style="margin:0 0 10px">Em aberto: <b>${brl(aberto)}</b></div>` : '') +
       (list.length ? `<table class="tbl pay-tbl" style="margin-bottom:10px"><tbody>${list.slice(0, 10).map((r, i) => `<tr>
@@ -681,19 +693,23 @@
     const [prices, sess, recs] = await Promise.all([LM.getPrices(S.G, cfg), LM.sessionsBetween(S.G, cfg, LM.addDays(LM.today(), -75), LM.addDays(LM.today(), 45)), LM.listReceipts(S.G, cfg, { patientId: p.id })]);
     const mine = sess.filter(x => x.patientId === p.id).reverse();
     const areaSess = x => { const t = x.therapists[0]; const s = t && S.role.staff.find(y => LM.normEmail(y.email) === LM.normEmail(t.email)); return LM.areaOf(s && s.especialidade); };
-    S._pay = { p, prices, mine, areaSess };
     const ref = el.dataset.ref || '';
-    const pickSess = ref || ((mine.find(x => !x.pago && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada') || mine.find(x => !x.pago) || {}).ref || '');
+    const pickSess = ref || ((mine.find(x => !x.pago && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada' && LM.sessionStatus(x) !== 'cancelada') || mine.find(x => !x.pago) || {}).ref || '');
+    const profs = atendem();
+    const lastProf = el.dataset.prof || (mine.length && mine[0].therapists[0] ? mine[0].therapists[0].email : '');
+    S._pay = { p, prices, mine, areaSess, profs };
     const tipo = ref ? 'sessao' : p.pagamento === 'pacote' ? 'pacote' : 'sessao';
-    const pacPago = recs.some(r => r.tipo === 'pacote' && r.referencia === ymNow());
-    const lastArea = mine.length ? areaSess(mine[0]) : 'outros';
+    const pacMes = recs.filter(r => r.tipo === 'pacote' && r.referencia === ymNow());
     const seg = (v, l) => `<label><input type="radio" name="tipo" value="${v}" ${tipo === v ? 'checked' : ''} data-change="pay-tipo"><span>${l}</span></label>`;
     modal('Registrar pagamento', `<input type="hidden" name="pid" value="${esc(p.id)}">
       <div class="ptbox"><b>${esc(p.nome)}</b><span>${pagChip(p)}</span></div>
       <div class="field"><label>O que foi pago</label><div class="seg">${seg('sessao', 'Sessão')}${seg('pacote', 'Pacote do mês')}${seg('outro', 'Outro')}</div></div>
       <div class="field" id="pay-sess"><label>Sessão <span class="req">*</span></label><select name="ref" data-change="pay-ref">${mine.length ? mine.map(x => `<option value="${esc(x.ref)}" ${x.ref === pickSess ? 'selected' : ''}>${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.therapists.map(t => t.nome).join(' + '))} · ${ST_LABEL[LM.sessionStatus(x)]}${x.pago ? ' · já paga' : ''}</option>`).join('') : '<option value="">Nenhuma sessão nos últimos 75 dias</option>'}</select></div>
-      <div class="grid2 hidden" id="pay-pac"><div class="field"><label>Mês do pacote</label><input type="month" name="mes" value="${ymNow()}">${pacPago ? '<div class="fine" style="color:var(--amber)">O pacote deste mês já tem pagamento lançado.</div>' : ''}</div>
-        <div class="field"><label>Área</label><select name="area" data-change="pay-area">${Object.entries(LM.AREA_NOMES).map(([k, v]) => `<option value="${k}" ${k === lastArea ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div></div>
+      <div class="hidden" id="pay-pac"><div class="grid3"><div class="field"><label>Mês do pacote</label><input type="month" name="mes" value="${ymNow()}"></div>
+        <div class="field"><label>Profissional <span class="req">*</span></label><select name="prof" data-change="pay-area">${profs.map(s1 => `<option value="${esc(s1.email)}" ${LM.normEmail(s1.email) === LM.normEmail(lastProf) ? 'selected' : ''}>${esc(s1.nome)}</option>`).join('')}</select></div>
+        <div class="field"><label>Sessões que cobre <span class="req">*</span></label><input type="number" name="sessoes" min="1" max="31" value="${esc(p.pacote_sessoes || '4')}"></div></div>
+        ${pacMes.length ? `<div class="fine" style="color:var(--amber);margin:-4px 0 10px">Já lançado este mês: ${pacMes.map(r => esc(tipoTxt(r))).join('; ')}.</div>` : ''}
+        <p class="fine" style="margin:-4px 0 10px">Sessão avulsa já paga fica fora do pacote. Ex.: fez 1 avulsa (R$ 80) e fechou o resto do mês: lance pacote de 3 sessões com a diferença.</p></div>
       <div class="field hidden" id="pay-desc"><label>Descrição</label><input name="descricao" placeholder="Ex.: avaliação, taxa de material" maxlength="200"></div>
       <div class="field"><label>Situação</label><div class="seg"><label><input type="radio" name="status" value="pago" checked data-change="pay-st"><span>Já foi pago</span></label><label><input type="radio" name="status" value="aberto" data-change="pay-st"><span>A pagar (só cobrança)</span></label></div></div>
       <div class="grid3"><div class="field"><label>Valor <span class="req">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
@@ -708,7 +724,7 @@
     const f = document.querySelector('form[data-submit="pay"]'); if (!f || !S._pay) return;
     const t = f.querySelector('input[name=tipo]:checked').value;
     document.getElementById('pay-sess').classList.toggle('hidden', t !== 'sessao');
-    document.getElementById('pay-pac').classList.toggle('hidden', t === 'sessao');
+    document.getElementById('pay-pac').classList.toggle('hidden', t !== 'pacote');
     document.getElementById('pay-desc').classList.toggle('hidden', t !== 'outro');
     const ab = (f.querySelector('input[name=status]:checked') || {}).value === 'aberto';
     f.querySelectorAll('.pay-pg').forEach(x => x.classList.toggle('hidden', ab));
@@ -717,18 +733,20 @@
     if (S._payStatusOnly) { S._payStatusOnly = false; return; }
     let v = '';
     if (t === 'sessao') { const x = S._pay.mine.find(y => y.ref === f.ref.value); v = x ? LM.priceFor(S._pay.prices, S._pay.areaSess(x), 'sessao') : ''; }
-    else if (t === 'pacote') v = LM.priceFor(S._pay.prices, f.area.value, 'pacote');
+    else if (t === 'pacote') { const s1 = S._pay.profs.find(x => x.email === f.prof.value); v = LM.priceFor(S._pay.prices, LM.areaOf(s1 && s1.especialidade), 'pacote'); }
     f.valor.value = v === '' ? '' : String(v).replace('.', ',');
   }
   async function submitPay(f) {
     const d = Object.fromEntries(new FormData(f)), P = S._pay;
     const err = m => { document.getElementById('payerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
     const x = d.tipo === 'sessao' ? P.mine.find(y => y.ref === d.ref) : null;
+    const pf = d.tipo === 'pacote' ? P.profs.find(y => y.email === d.prof) : null;
     if (x && x.pago && !confirm('Essa sessão já tem pagamento lançado. Lançar outro mesmo assim?')) return;
     if (d.status === 'pago' && !d.data) return err('Informe a data do pagamento.');
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
-      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : d.tipo === 'pacote' ? d.mes : '', area: x ? P.areaSess(x) : d.area,
+      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : d.tipo === 'pacote' ? d.mes : '', area: x ? P.areaSess(x) : pf ? LM.areaOf(pf.especialidade) : 'outros',
+        prof_email: pf ? pf.email : '', prof_nome: pf ? pf.nome : '', sessoes: d.sessoes,
         descricao: x ? br(dateOf(x.start)) + ' ' + hhmm(x.start) : d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs, status: d.status, vencimento: d.vencimento }, S.user.email, S.role.staff);
     } catch (e) { btn.disabled = false; return err(e.message); }
     closeModal(); toast(d.status === 'aberto' ? 'Cobrança lançada.' : 'Pagamento lançado.');
@@ -774,18 +792,18 @@
       el.innerHTML = `<div class="card">${r.pendentes.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>O quê</th><th style="text-align:right">Valor de tabela</th><th></th></tr></thead><tbody>${r.pendentes.map((x, i) => x.tipo === 'cobranca' ? `<tr>
           <td><div class="n">${esc(x.patientName)}</div></td><td><span class="chip amber">A pagar</span> ${esc(tipoTxt(x.rec))} · vence ${br(x.vencimento)}</td>
           <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right;white-space:nowrap"><button class="btn small primary" data-act="fin-ok" data-i="${i}">Pago</button><button class="btn small ghost" data-act="fin-del" data-i="${i}">Excluir</button></td></tr>` : `<tr>
-          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) + ' (sem lançamento)' : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)} (sem lançamento)${x.status === 'falta_dia' ? ' <span class="chip amber">falta no dia</span>' : ''}`}</td>
-          <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right"><button class="btn small" data-act="pay-open" data-p="${esc(x.patientId)}" ${x.tipo === 'sessao' ? `data-ref="${esc(x.ref)}"` : ''}>Lançar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada em aberto neste mês.</div>'}</div>
-        <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e pacote do mês sem lançamento. Plano de saúde fica de fora por enquanto.</p>`;
+          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) + ' com ' + esc(x.prof_nome || '') + ' (sem lançamento)' : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)} (sem lançamento)${x.status === 'falta_dia' ? ' <span class="chip st-falta">falta não justificada</span>' : ''}`}</td>
+          <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right"><button class="btn small" data-act="pay-open" data-p="${esc(x.patientId)}" ${x.tipo === 'sessao' ? `data-ref="${esc(x.ref)}"` : `data-prof="${esc(x.prof_email || '')}"`}>Lançar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada em aberto neste mês.</div>'}</div>
+        <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e pacote do mês sem lançamento (um por profissional). Plano de saúde fica de fora por enquanto.</p>`;
     } else if (S.finTab === 'repasses') {
       el.innerHTML = r.profs.length ? r.profs.map((b, i) => `<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
           <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${esc(LM.AREA_NOMES[b.area])} · ${brl(b.unit)} por sessão</div></div>
-          <div class="fine">${b.realizadas} realizada${b.realizadas === 1 ? '' : 's'} · ${b.faltas_dia} falta${b.faltas_dia === 1 ? '' : 's'} no dia · ${b.justificadas} avisada${b.justificadas === 1 ? '' : 's'}${b.futuras ? ' · ' + b.futuras + ' ainda marcada' + (b.futuras === 1 ? '' : 's') : ''}</div>
+          <div class="fine">${b.realizadas} realizada${b.realizadas === 1 ? '' : 's'} · ${b.faltas_dia} falta${b.faltas_dia === 1 ? '' : 's'} não justificada${b.faltas_dia === 1 ? '' : 's'} · ${b.justificadas} justificada${b.justificadas === 1 ? '' : 's'}${b.canceladas ? ' · ' + b.canceladas + ' cancelada' + (b.canceladas === 1 ? '' : 's') + ' (plano)' : ''}${b.futuras ? ' · ' + b.futuras + ' ainda marcada' + (b.futuras === 1 ? '' : 's') : ''}</div>
           <div style="text-align:right;min-width:120px"><b style="font-size:1.1rem">${brl(b.valor)}</b><div class="fine">${b.pago ? (b.pago >= b.valor ? '<span style="color:var(--green)">pago</span>' : 'pago ' + brl(b.pago)) : 'a pagar'}</div></div>
           <button class="btn small" data-act="rep-pay" data-i="${i}">Registrar pagamento</button><button class="btn small" data-act="rep-doc" data-i="${i}">Demonstrativo</button><button class="btn small ghost" data-act="rep-det" data-i="${i}">Ver sessões</button></div>
-          <div id="repdet${i}" class="hidden" style="margin-top:10px">${b.sessoes.map(x => `<div class="fine">${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.patientName)} · ${ST_LABEL[x.status]}${x.status === 'justificada' ? ' (não conta)' : x.status === 'futura' ? '' : ' (conta)'}</div>`).join('')}
+          <div id="repdet${i}" class="hidden" style="margin-top:10px">${b.sessoes.map(x => `<div class="fine">${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.patientName)} · ${ST_LABEL[x.status]}${x.status === 'justificada' || x.status === 'cancelada' ? ' (não conta)' : x.status === 'futura' ? '' : ' (conta)'}</div>`).join('')}
           ${b.pagamentos.map(p => `<div class="fine" style="color:var(--green)">Pago ${brl(p.valor)} em ${br(p.pago_em)}${p.comprovante ? ' · ' + esc(p.comprovante) : ''}</div>`).join('')}</div></div>`).join('') +
-        '<p class="fine">Conta sessão realizada e falta no dia. Falta avisada com 24h ou mais de antecedência não conta. Sessão com 2 profissionais conta pros dois. O repasse do mês é pago no dia 5 do mês seguinte.</p>'
+        '<p class="fine">Conta sessão realizada e falta não justificada. Falta justificada e falta de plano de saúde (cancelado) não contam. Sessão com 2 profissionais conta pros dois. O repasse do mês é pago no dia 5 do mês seguinte.</p>'
         : '<div class="card"><div class="empty">Nenhuma sessão neste mês.</div></div>';
     } else {
       el.innerHTML = '<div class="card pad"><span class="spin"></span> Carregando...</div>';
@@ -829,7 +847,7 @@
     const b = S.fin.profs[i], clinic = await loadClinic();
     const st = S.role.staff.find(x => LM.normEmail(x.email) === LM.normEmail(b.email)) || {};
     const e = v => esc(v);
-    const linhas = b.sessoes.filter(x => x.status !== 'futura').map(x => `<tr><td>${br(dateOf(x.start))} ${hhmm(x.start)}</td><td>${e(x.patientName)}</td><td>${ST_LABEL[x.status]}</td><td style="text-align:right">${x.status === 'justificada' ? '-' : brl(b.unit)}</td></tr>`).join('');
+    const linhas = b.sessoes.filter(x => x.status !== 'futura').map(x => `<tr><td>${br(dateOf(x.start))} ${hhmm(x.start)}</td><td>${e(x.patientName)}</td><td>${ST_LABEL[x.status]}</td><td style="text-align:right">${x.status === 'justificada' || x.status === 'cancelada' ? '-' : brl(b.unit)}</td></tr>`).join('');
     const body = `<table class="mt"><tr><th>Profissional</th><td>${e(b.nome)}${st.registro ? ' · ' + e(st.registro) : ''}</td></tr><tr><th>Mês</th><td>${ymLabel(S.fin.ym)}</td></tr><tr><th>Valor por sessão</th><td>${brl(b.unit)} (${e(LM.AREA_NOMES[b.area])})</td></tr></table>
       <h2>Sessões</h2><table class="mt"><tr><th>Data</th><th>Paciente</th><th>Situação</th><th style="text-align:right">Repasse</th></tr>${linhas}
       <tr><th colspan="3">Total (${b.contam} sessões que contam)</th><th style="text-align:right">${brl(b.valor)}</th></tr></table>
@@ -1214,7 +1232,7 @@
         return `<div class="card item ${p.atrasada ? 'late' : venceHoje ? 'soon' : ''}"><div class="when"><b>${dd}</b><span>${MES[+m - 1]}</span></div>
           <div class="g"><b>${esc(p.patientName)}</b><div class="s">${hhmm(p.start)} às ${hhmm(p.end)} · ${esc(p.room)}${p.team ? ' · com ' + esc(p.team) : ''}</div>
             <div style="margin-top:4px">${p.atrasada ? `<span class="chip red">Atrasada ${p.diasAtraso} dia${p.diasAtraso > 1 ? 's' : ''} (prazo ${br(p.prazo)})</span>` : venceHoje ? '<span class="chip amber">Prazo termina hoje</span>' : `<span class="chip gray">Prazo até ${br(p.prazo)}</span>`}</div></div>
-          ${own ? `<button class="btn primary small" data-act="evo-new" data-i="${i}">Registrar</button>` : `<div style="text-align:right"><button class="btn small" data-act="evo-cobrar" data-i="${i}">Avisar ${esc(t.nome.split(' ')[0])}</button><div class="fine" style="margin-top:4px">Só ${esc(t.nome.split(' ')[0])} registra (é prontuário)</div></div>`}</div>`;
+          ${own ? `<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end"><button class="btn primary small" data-act="evo-new" data-i="${i}">Registrar</button><button class="btn small" data-act="evo-faltou" data-i="${i}">Paciente faltou</button></div>` : `<div style="text-align:right"><button class="btn small" data-act="evo-cobrar" data-i="${i}">Avisar ${esc(t.nome.split(' ')[0])}</button><div class="fine" style="margin-top:4px">Só ${esc(t.nome.split(' ')[0])} registra (é prontuário)</div></div>`}</div>`;
       }).join('')}</div>` : '<div class="card empty">Nenhuma evolução pendente nos últimos 60 dias.</div>'}
       <div class="sec-title">Registradas</div>
       <div class="toolbar"><input type="search" placeholder="Buscar paciente" data-input="evsearch"><span class="sp"></span>${regs.length ? '<button class="btn" data-act="evo-export">Exportar relatório</button>' : ''}</div>
@@ -1274,6 +1292,22 @@
     try { await LM.saveEvolution(S.G, S.evo.t.evoId, input, { email: S.user.email, nome: S.evo.t.nome }); }
     catch (e) { document.getElementById('evoerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
     closeModal(); toast(faltou ? 'Falta registrada.' : 'Evolução salva.');
+    afterEvo(p, faltou);
+    await paintEvo(S.evo.t); refreshBadge();
+  }
+  /* Pinta a sessão na agenda (verde ou roxo/vermelho). Se não tiver permissão, o robô pinta em instantes. */
+  function afterEvo(p, faltou) {
+    if (!p.team) LM.markEvo(S.G, cfg, p.roomKey, p.eventId, faltou ? 'faltou' : 'ok').catch(() => {});
+    loadClinic().then(c => { if (c.emailUrl && SCRIPT_RE.test(c.emailUrl)) fetch(c.emailUrl + '?a=ping&e=1', { mode: 'no-cors' }).catch(() => {}); }).catch(() => {});
+  }
+  async function evoFaltou(i) {
+    const p = S.evo.pending[i]; if (!p) return;
+    if (!confirm(`${p.patientName} faltou na sessão de ${br(dateOf(p.start))} às ${hhmm(p.start)}?\n\nA pendência sai da sua lista e a sessão fica como falta não justificada. Se a família justificar depois, a clínica troca.`)) return;
+    try {
+      await LM.saveEvolution(S.G, S.evo.t.evoId, { appt_id: p.apptId, data_atendimento: dateOf(p.start), inicio: hhmm(p.start), fim: hhmm(p.end), sala: p.room,
+        paciente_id: p.patientId, paciente_nome: p.patientName, nascimento: p.nascimento, presenca: 'faltou', evolucao: '' }, { email: S.user.email, nome: S.evo.t.nome });
+    } catch (e) { return toast(e.message, true); }
+    toast('Falta registrada.'); afterEvo(p, true);
     await paintEvo(S.evo.t); refreshBadge();
   }
   function evoView(id) {
@@ -1490,6 +1524,7 @@
     'add-prof': () => addProfRow(),
     'rm-prof': el => el.closest('.prof-row').remove(),
     appt: el => apptDetail(Number(el.dataset.i)),
+    falta: el => marcaFalta(Number(el.dataset.i), el.dataset.t),
     'do-cancel': async el => {
       const a = S.items[Number(el.dataset.i)];
       if (!confirm(el.dataset.all === '1' ? 'Cancelar esta sessão e as próximas da série?' : 'Cancelar esta sessão?')) return;
@@ -1580,6 +1615,7 @@
     sync: el => runSync(el),
     'evo-sel': el => { S.evoSel = el.dataset.id; document.querySelectorAll('#ovw .card').forEach(c => c.classList.toggle('on', c === el)); document.getElementById('evobody').innerHTML = '<div class="loading"><span class="spin"></span>Carregando...</div>'; return paintEvo(evoTargets().find(t => t.evoId === S.evoSel)); },
     'evo-new': el => evoForm(Number(el.dataset.i)),
+    'evo-faltou': el => evoFaltou(Number(el.dataset.i)),
     'evo-tab': el => { S.evoTab = el.dataset.t; return paintEvo(S.evo.t); },
     'evo-export': () => exportForm(),
     'doc-evo': el => makeDoc('evo', el.dataset.f, el.dataset.id),
