@@ -21,7 +21,7 @@
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
     'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
-  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone'];
+  const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone', 'repasse'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
     'presenca', 'intervencao', 'como_chegou', 'como_saiu', 'evolucao', 'autor_email', 'autor_nome', 'criado_em'];
   const PAGAMENTO = { particular: 'Particular', plano: 'Plano de saúde', pacote: 'Pacote' };
@@ -227,7 +227,7 @@
     return rows.map((r, i) => {
       const o = toObj(EQP_HEADERS, r, i + 2);
       return { email: o.email, nome: o.nome, perfil: o.perfil, especialidade: o.especialidade, atende: yes(o.atende), calId: o.calendario_id,
-        evoId: o.evolucao_id, registro: o.registro || '', telefone: o.telefone || '', ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
+        evoId: o.evolucao_id, registro: o.registro || '', telefone: o.telefone || '', semRepasse: o.repasse === 'não', ativo: yes(o.ativo) || o.ativo === '', _row: o._row };
     }).filter(s => s.email);
   }
 
@@ -350,7 +350,7 @@
   }
 
   const staffRow = p => toRow(EQP_HEADERS, { email: p.email, nome: p.nome, perfil: p.perfil, especialidade: p.especialidade,
-    atende: p.atende ? 'sim' : 'não', calendario_id: p.calId || '', ativo: p.ativo === false ? 'não' : 'sim', evolucao_id: p.evoId || '', registro: p.registro || '', telefone: p.telefone || '' });
+    atende: p.atende ? 'sim' : 'não', calendario_id: p.calId || '', ativo: p.ativo === false ? 'não' : 'sim', evolucao_id: p.evoId || '', registro: p.registro || '', telefone: p.telefone || '', repasse: p.semRepasse ? 'não' : '' });
 
   /* Cria o que falta para quem atende: agenda própria, planilha de evoluções e entrada no diretório. */
   async function provision(G, cfg, person, who) {
@@ -388,6 +388,7 @@
     if (fone) throw new Error(fone);
     await ensureHeaders(G, cfg, 'Equipe', EQP_HEADERS);
     const person = { email, nome: input.nome.trim(), perfil: input.perfil, especialidade: (input.especialidade || '').trim(), registro: String(input.registro || '').trim(), telefone: String(input.telefone || '').trim(), atende,
+      semRepasse: input.semRepasse === undefined ? !!(existing && existing.semRepasse) : !!input.semRepasse,
       calId: existing ? existing.calId : '', evoId: existing ? existing.evoId : '', ativo: true };
 
     const prov = await provision(G, cfg, person, who);
@@ -618,6 +619,7 @@
         if (itens.length >= total) break;
         if (out[s.ref] || s.start.slice(0, 10) < r._ini) continue;
         if (r.prof_email && !s.therapists.some(t => normEmail(t.email) === normEmail(r.prof_email))) continue;
+        if (s.servico && r.area && s.servico !== r.area) continue;   // avaliação não gasta pacote de terapia
         const st = sessionStatus(s, now);
         if (st === 'justificada' || st === 'cancelada') continue;
         itens.push(s); out[s.ref] = { kind: 'pacote', rec: r, n: itens.length, total };
@@ -681,7 +683,7 @@
             apptId: p.apptId, patientName: p.patientName, patientId: p.patientId, therapists: ther,
             therapistName: ther.map(t => t.nome).join(' + '), seriesId: p.seriesId, pagamento: p.pagamento || '', pagamentoInfo: p.pagInfo || '',
             conf: CONF[p.conf] ? p.conf : '', confObs: p.confObs || '', confAt: p.confAt || '', pago: p.pago || '',
-            evo: p.evo || '', falta: p.falta || ''
+            evo: p.evo || '', falta: p.falta || '', servico: p.servico || ''
           }));
         } else out.push(Object.assign(base, { manual: true, title: e.summary || 'Ocupado' }));
       });
@@ -725,7 +727,7 @@
       extendedProperties: { private: {
         lm: '1', apptId, seriesId, patientId: o.patient.id, patientName: o.patient.nome,
         ther: JSON.stringify(o.therapists.map(t => ({ e: t.email, n: t.nome, c: t.calId }))),
-        pagamento: o.patient.pagamento || '', pagInfo: pagInfoOf(o.patient), createdBy: o.createdBy
+        pagamento: o.patient.pagamento || '', pagInfo: pagInfoOf(o.patient), createdBy: o.createdBy, servico: o.servico || ''
       } }
     }, when));
     created.push({ cal: roomCal, id });
@@ -1201,9 +1203,30 @@
     const rows = list.map(p => {
       const s1 = vazio(p.sessao) ? '' : money(p.sessao), pc = vazio(p.pacote) ? '' : money(p.pacote), n = Number(p.sessoes_pacote) || 4;
       if (Number.isNaN(s1) || Number.isNaN(pc) || s1 < 0 || pc < 0) throw new Error('Confira os valores de ' + (AREA_NOMES[p.area] || p.area) + '.');
-      return [p.area, AREA_NOMES[p.area] || p.nome || p.area, String(s1), String(pc), String(n)];
+      return [p.area, AREA_NOMES[p.area] || String(p.nome || '').trim() || p.area, String(s1), String(pc), String(n)];
     });
     await G.updateValues(rec, `Precos!A2:E${rows.length + 1}`, rows);
+  }
+  /* Serviços = linhas da tabela de preços (Psicologia, Fono, Avaliação neuropsicológica, e os que a clínica criar).
+     Avaliação neuropsicológica só pra quem é da psicologia/neuropsicologia. */
+  const servNome = (prices, key) => ((prices || []).find(x => x.area === key) || {}).nome || AREA_NOMES[key] || key || '';
+  function podeServico(especialidade, key) {
+    if (key !== 'neuro') return true;
+    const a = areaOf(especialidade);
+    return a === 'psicologia' || a === 'neuro';
+  }
+  function servicosPara(prices, especialidade) {
+    const list = (prices && prices.length ? prices.map(x => ({ key: x.area, nome: x.nome || AREA_NOMES[x.area] || x.area })) : Object.keys(AREA_NOMES).map(k => ({ key: k, nome: AREA_NOMES[k] })));
+    return list.filter(x => podeServico(especialidade, x.key));
+  }
+  async function setServico(G, cfg, appt, key, who, staff, prices) {
+    if (!canRec(cfg, staff, who)) throw new Error('Sem permissão para mudar o serviço.');
+    if (!((prices || []).some(x => x.area === key) || AREA_NOMES[key])) throw new Error('Serviço inválido.');
+    for (const t of appt.therapists || []) {
+      const pf = staff.find(x => normEmail(x.email) === normEmail(t.email));
+      if (!podeServico(pf && pf.especialidade, key)) throw new Error(t.nome + ' não pode fazer ' + servNome(prices, key) + '.');
+    }
+    await G.patchEvent(cfg.ROOMS[appt.roomKey], appt.eventId, { extendedProperties: { private: { servico: key } } });
   }
   function priceFor(prices, area, tipo) {
     const p = prices.find(x => x.area === area) || prices.find(x => x.area === 'outros');
@@ -1313,7 +1336,7 @@
   function sessionOf(roomKey, e) {
     const p = propsOf(e);
     return { roomKey, eventId: e.id, ref: roomKey + '|' + e.id, start: e.start.dateTime, end: e.end.dateTime, patientId: p.patientId, patientName: p.patientName,
-      pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '', evo: p.evo || '', falta: p.falta || '' };
+      pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '', evo: p.evo || '', falta: p.falta || '', servico: p.servico || '' };
   }
   /* Sessões de um período, com o que importa pro financeiro */
   async function sessionsBetween(G, cfg, from, to) {
@@ -1385,8 +1408,8 @@
     await G.updateValues(fin, 'Config!A2:B2', [['imposto_pct', String(pct)]]);
     const rows = conf.repasses.map(r => {
       const v = vazio(r.valor_sessao) ? '' : money(r.valor_sessao);
-      if (Number.isNaN(v) || v < 0) throw new Error('Confira o repasse de ' + (AREA_NOMES[r.area] || r.area) + '.');
-      return [r.area, AREA_NOMES[r.area] || r.area, String(v)];
+      if (Number.isNaN(v) || v < 0) throw new Error('Confira o repasse de ' + (AREA_NOMES[r.area] || r.nome || r.area) + '.');
+      return [r.area, AREA_NOMES[r.area] || r.nome || r.area, String(v)];
     });
     await G.updateValues(fin, `Repasses!A2:C${rows.length + 1}`, rows);
   }
@@ -1423,15 +1446,21 @@
       s.therapists.forEach(t => {
         const pf = staff.find(x => normEmail(x.email) === normEmail(t.email)) || { email: t.email, nome: t.nome, especialidade: '' };
         const k = normEmail(pf.email);
-        const b = byProf[k] = byProf[k] || { email: pf.email, nome: pf.nome, area: areaOf(pf.especialidade), realizadas: 0, faltas_dia: 0, justificadas: 0, canceladas: 0, futuras: 0, sessoes: [] };
+        const b = byProf[k] = byProf[k] || { email: pf.email, nome: pf.nome, area: areaOf(pf.especialidade), semRepasse: !!pf.semRepasse, realizadas: 0, faltas_dia: 0, justificadas: 0, canceladas: 0, futuras: 0, sessoes: [], valor: 0, porServico: {} };
         if (st === 'realizada' || st === 'finalizada') b.realizadas++; else if (st === 'falta_dia') b.faltas_dia++; else if (st === 'justificada') b.justificadas++; else if (st === 'cancelada') b.canceladas++; else b.futuras++;
-        b.sessoes.push({ start: s.start, patientName: s.patientName, status: st });
+        const serv = s.servico || b.area, unit = b.semRepasse ? 0 : repArea(serv), conta = contaRepasse(st);
+        if (conta) {
+          b.valor = Math.round((b.valor + unit) * 100) / 100;
+          const ps = b.porServico[serv] = b.porServico[serv] || { servico: serv, nome: servNome(prices, serv), sessoes: 0, unit, valor: 0 };
+          ps.sessoes++; ps.valor = Math.round((ps.valor + unit) * 100) / 100;
+        }
+        b.sessoes.push({ start: s.start, patientName: s.patientName, status: st, servico: serv, servicoNome: servNome(prices, serv), unit: conta ? unit : 0 });
       });
     });
     const profs = Object.values(byProf).map(b => {
-      const unit = repArea(b.area), contam = b.realizadas + b.faltas_dia;
+      const contam = b.realizadas + b.faltas_dia, servs = Object.values(b.porServico);
       const pg = paid.filter(p => normEmail(p.prof_email) === normEmail(b.email));
-      return Object.assign(b, { unit, contam, valor: Math.round(unit * contam * 100) / 100, pago: pg.reduce((n, p) => n + (p.valor || 0), 0), pagamentos: pg });
+      return Object.assign(b, { contam, servicos: servs, unit: servs.length === 1 ? servs[0].unit : (servs.length ? null : (b.semRepasse ? 0 : repArea(b.area))), pago: pg.reduce((n, p) => n + (p.valor || 0), 0), pagamentos: pg });
     }).sort(byName);
     const recebido = receipts.reduce((n, r) => n + (r.valor || 0), 0);
     const pct = money(conf.imposto_pct);
@@ -1456,7 +1485,7 @@
           const k = pid + '|' + normEmail(t.email);
           if (!grupos[k]) { grupos[k] = { tipo: 'pacote', patientId: pid, patientName: x.patientName, ref: ym, prof_email: t.email, prof_nome: t.nome, area: areaProf(t.email), datas: [] }; pendentes.push(grupos[k]); }
           grupos[k].datas.push(x.start);
-        } else pendentes.push({ tipo: 'sessao', patientId: pid, patientName: x.patientName, ref: x.ref, start: x.start, status: sessionStatus(x, now), area: areaProf(t.email) });
+        } else pendentes.push({ tipo: 'sessao', patientId: pid, patientName: x.patientName, ref: x.ref, start: x.start, status: sessionStatus(x, now), area: x.servico || areaProf(t.email) });
       });
     });
     pendentes.forEach(x => { x.valor = priceFor(prices, x.area, x.tipo === 'pacote' ? 'pacote' : 'sessao'); });
@@ -1469,7 +1498,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, STATUS, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,

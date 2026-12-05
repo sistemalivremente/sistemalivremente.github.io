@@ -380,6 +380,7 @@
         <dt>Sala</dt><dd>${esc(roomLabel(a.roomKey))}</dd>
         <dt>${a.therapists.length > 1 ? 'Profissionais' : 'Profissional'}</dt><dd>${a.therapists.map(t => esc(t.nome)).join('<br>')}
           <div><button class="btn small" style="margin-top:6px" data-act="ther-swap" data-i="${i}">Trocar profissional</button></div></dd>
+        <dt>Serviço</dt><dd id="aserv"><span class="fine"><span class="spin"></span></span></dd>
         <dt>Atendimento</dt><dd>${pagChip(a.pagamento, a.pagamentoInfo) || '<span class="muted">não informado</span>'}</dd>
         <dt>Status</dt><dd><span class="chip st-${stOf(a).cor}">${esc(stOf(a).nome)}</span>${a.falta ? ' <span class="fine">(marcado à mão)</span>' : ''}
           <div class="fine" style="margin-top:6px">${a.pagamento === 'plano' ? 'Plano de saúde: qualquer falta fica como cancelado.' : 'Faltou? Marque se foi justificada (atestado, imprevisto sério) ou não.'}</div>
@@ -391,6 +392,22 @@
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
        ${a.seriesId ? `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="1">Este e os próximos</button>` : ''}
        <span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
+    paintApay(a); paintServ(a, i);
+  }
+  async function paintServ(a, i) {
+    S.role.staff = S.role.staff || await LM.listStaff(S.G, cfg);
+    S._prices = S._prices || await LM.getPrices(S.G, cfg).catch(() => []);
+    const el = document.getElementById('aserv'); if (!el) return;
+    const pf = S.role.staff.find(x => a.therapists[0] && LM.normEmail(x.email) === LM.normEmail(a.therapists[0].email));
+    const cur = a.servico || LM.areaOf(pf && pf.especialidade);
+    const ops = LM.servicosPara(S._prices, pf && pf.especialidade);
+    el.innerHTML = `<select data-change="serv-set" data-i="${i}" style="max-width:280px">${ops.map(x => `<option value="${esc(x.key)}" ${x.key === cur ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>${a.servico ? '' : '<div class="fine">Pela especialidade. Trocou? É só escolher.</div>'}`;
+  }
+  async function servSet(el) {
+    const a = S.items[Number(el.dataset.i)]; if (!a) return;
+    try { await LM.setServico(S.G, cfg, a, el.value, S.user.email, S.role.staff, S._prices); }
+    catch (e) { toast(e.message, true); return paintServ(a, Number(el.dataset.i)); }
+    a.servico = el.value; toast('Serviço trocado: ' + LM.servNome(S._prices, el.value) + '.');
     paintApay(a);
   }
   async function paintApay(a) {
@@ -425,6 +442,7 @@
     if (!ther.length) return modal('Agendar', '<div class="note warn">Ainda não há profissional com agenda. Cadastre em Equipe.</div>', '<button class="btn" data-act="close">Fechar</button>');
     if (!pats.length) return modal('Agendar', '<div class="note warn">Cadastre o paciente primeiro, na aba Pacientes.</div>', '<button class="btn" data-act="close">Fechar</button>');
     S._ther = ther;
+    S._prices = await LM.getPrices(S.G, cfg).catch(() => []);
     modal('Agendar atendimento', `
       <div class="field"><label>Paciente <span class="req">*</span></label>
         <input type="search" placeholder="Digite para filtrar" data-input="pfilter" style="margin-bottom:6px" autocomplete="off">
@@ -434,6 +452,8 @@
         <div id="profrows"><div class="prof-row"><select class="prof" required data-change="prof">${profOptions(ther)}</select></div></div>
         <button type="button" class="btn small" data-act="add-prof">${ic('plus')}Adicionar profissional</button>
         <div class="fine" style="margin-top:6px">Para atendimento multidisciplinar, adicione quem atende junto.</div></div>
+      <div class="field"><label>Serviço <span class="req">*</span></label><select name="servico" id="servsel">${LM.servicosPara(S._prices, '').map(x => `<option value="${esc(x.key)}">${esc(x.nome)}</option>`).join('')}</select>
+        <div class="fine" style="margin-top:6px">Define o preço e o repasse da sessão. Vem pela especialidade do profissional.</div></div>
       <div class="field"><label>Sala <span class="req">*</span></label><select name="room" id="roomsel" required><option value="" disabled selected hidden>Selecione a sala</option>${LM.ROOMS.map(r => `<option value="${r.key}">${esc(r.label)}</option>`).join('')}</select></div>
       <div class="grid2">
         <div class="field"><label>Dia <span class="req">*</span></label><input type="date" name="date" value="${S.date}" required></div>
@@ -466,14 +486,17 @@
     if (miss.length) { box.innerHTML = `<div class="note bad">Falta escolher ${miss.join(', ')}.</div>`; return; }
     if (new Set(emails).size !== emails.length) { box.innerHTML = '<div class="note bad">O mesmo profissional foi escolhido duas vezes.</div>'; return; }
     const pat = S.patients.find(p => p.id === d.patient);
-    const ths = emails.map(e => S.role.staff.find(s => LM.normEmail(s.email) === LM.normEmail(e))).map(s => ({ email: s.email, nome: s.nome, calId: s.calId }));
+    const pfs = emails.map(e => S.role.staff.find(s => LM.normEmail(s.email) === LM.normEmail(e)));
+    const nao = pfs.find(s => !LM.podeServico(s.especialidade, d.servico));
+    if (nao) { box.innerHTML = `<div class="note bad">${esc(nao.nome)} não pode fazer ${esc(LM.servNome(S._prices, d.servico))}. Avaliação neuropsicológica é só pra psicologia.</div>`; return; }
+    const ths = pfs.map(s => ({ email: s.email, nome: s.nome, calId: s.calId }));
     const open = cfg.OPEN || '08:00', close = cfg.CLOSE || '18:00';
     const endMs = LM.msOf(LM.toISO(d.date, d.time)) + Number(d.dur) * 60000;
     if (d.time < open || hhmmMs(endMs) > close || LM.localParts(endMs).date !== d.date) {
       if (!confirm(`Esse horário fica fora do funcionamento da clínica (${open} às ${close}). Marcar mesmo assim?`)) return;
     }
     const r = await LM.bookSeries(S.G, cfg, {
-      patient: pat, therapists: ths, roomKey: d.room, date: d.date, time: d.time, duration: d.dur, weeks: d.weeks, createdBy: S.user.email
+      patient: pat, therapists: ths, roomKey: d.room, date: d.date, time: d.time, duration: d.dur, weeks: d.weeks, createdBy: S.user.email, servico: d.servico
     });
     if (!r.ok) {
       box.innerHTML = '<div class="note bad"><b>Não marquei nada.</b> Estes horários estão ocupados:<ul>' +
@@ -730,7 +753,7 @@
     const cov = LM.coverage(sess, recs, p);
     const mine = sess.slice().reverse();
     const pagoTxt = x => { const c = cov.bySession[x.ref]; return !c ? '' : c.kind === 'avulsa' ? ' · já paga' : ' · pacote ' + c.n + '/' + c.total; };
-    const areaSess = x => { const t = x.therapists[0]; const s = t && S.role.staff.find(y => LM.normEmail(y.email) === LM.normEmail(t.email)); return LM.areaOf(s && s.especialidade); };
+    const areaSess = x => { if (x.servico) return x.servico; const t = x.therapists[0]; const s = t && S.role.staff.find(y => LM.normEmail(y.email) === LM.normEmail(t.email)); return LM.areaOf(s && s.especialidade); };
     const ref = el.dataset.ref || '';
     const pickSess = ref || ((mine.find(x => !cov.bySession[x.ref] && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada' && LM.sessionStatus(x) !== 'cancelada') || mine.find(x => !cov.bySession[x.ref]) || {}).ref || '');
     const profs = atendem();
@@ -745,6 +768,7 @@
       <div class="hidden" id="pay-pac"><div class="grid2">
         <div class="field"><label>Profissional <span class="req">*</span></label><select name="prof" data-change="pay-area">${profs.map(s1 => `<option value="${esc(s1.email)}" ${LM.normEmail(s1.email) === LM.normEmail(lastProf) ? 'selected' : ''}>${esc(s1.nome)}</option>`).join('')}</select></div>
         <div class="field"><label>Quantas sessões <span class="req">*</span></label><input type="number" name="sessoes" min="1" max="31" value="${esc(p.pacote_sessoes || '4')}" data-input="pay-prev"></div></div>
+        <div class="field"><label>Serviço do pacote</label><select name="pservico" data-change="pay-serv"></select></div>
         <div class="field"><label>Começa na sessão <span class="req">*</span></label><select name="inicio" data-change="pay-prev"></select></div>
         <div id="pay-prev" style="margin:-4px 0 12px"></div>
         <p class="fine" style="margin:-4px 0 10px">Sessão avulsa já paga fica fora. Ex.: fez a avulsa do dia 11 (R$ 80) e fechou pacote: comece na sessão do dia 18, com 3 sessões e a diferença. Falta justificada não gasta sessão do pacote.</p></div>
@@ -771,13 +795,19 @@
     if (S._payStatusOnly) { S._payStatusOnly = false; return; }
     let v = '';
     if (t === 'sessao') { const x = S._pay.mine.find(y => y.ref === f.ref.value); v = x ? LM.priceFor(S._pay.prices, S._pay.areaSess(x), 'sessao') : ''; }
-    else if (t === 'pacote') { const s1 = S._pay.profs.find(x => x.email === f.prof.value); v = LM.priceFor(S._pay.prices, LM.areaOf(s1 && s1.especialidade), 'pacote'); payInicio(f); }
+    else if (t === 'pacote') {
+      const s1 = S._pay.profs.find(x => x.email === f.prof.value);
+      if (!S._payServOnly) { const want = LM.areaOf(s1 && s1.especialidade); f.pservico.innerHTML = LM.servicosPara(S._pay.prices, s1 && s1.especialidade).map(x => `<option value="${esc(x.key)}" ${x.key === want ? 'selected' : ''}>${esc(x.nome)}</option>`).join(''); }
+      S._payServOnly = false;
+      v = LM.priceFor(S._pay.prices, f.pservico.value, 'pacote'); payInicio(f);
+    }
     f.valor.value = v === '' ? '' : String(v).replace('.', ',');
   }
   /* Sessões com o profissional escolhido que ainda não têm pagamento: o pacote começa numa delas. */
   function payInicio(f) {
     const P = S._pay, em = LM.normEmail(f.prof.value);
-    const opts = P.sess.filter(x => x.therapists.some(t => LM.normEmail(t.email) === em) && !P.cov.bySession[x.ref] && !['justificada', 'cancelada'].includes(LM.sessionStatus(x)));
+    const sv = f.pservico.value;
+    const opts = P.sess.filter(x => x.therapists.some(t => LM.normEmail(t.email) === em) && (!x.servico || x.servico === sv) && !P.cov.bySession[x.ref] && !['justificada', 'cancelada'].includes(LM.sessionStatus(x)));
     f.inicio.innerHTML = opts.length ? opts.map(x => `<option value="${dateOf(x.start)}">${br(dateOf(x.start))} ${hhmm(x.start)} · ${ST_LABEL[LM.sessionStatus(x)]}</option>`).join('')
       : `<option value="${LM.today()}">Nenhuma sessão sem pagamento: começa na próxima que for marcada</option>`;
     payPrev();
@@ -786,7 +816,7 @@
     const f = document.querySelector('form[data-submit="pay"]'), el = document.getElementById('pay-prev'); if (!f || !el || !S._pay) return;
     const P = S._pay, s1 = P.profs.find(x => x.email === f.prof.value), n = Number(f.sessoes.value) || 0;
     if (!s1 || !n || !f.inicio.value) { el.innerHTML = ''; return; }
-    const fake = { id: '_novo', tipo: 'pacote', paciente_id: P.p.id, prof_email: s1.email, sessoes: String(n), inicio: f.inicio.value, referencia: f.inicio.value.slice(0, 7), lancado_em: 'z', status: 'pago' };
+    const fake = { id: '_novo', tipo: 'pacote', paciente_id: P.p.id, prof_email: s1.email, area: f.pservico.value, sessoes: String(n), inicio: f.inicio.value, referencia: f.inicio.value.slice(0, 7), lancado_em: 'z', status: 'pago' };
     const pk = LM.coverage(P.sess, P.recs.concat([fake]), P.p).packs.find(x => x.rec.id === '_novo');
     const ds = pk.sessoes.map(x => br(dateOf(x.start)).slice(0, 5));
     el.innerHTML = `<div class="note info" style="margin:0">Cobre ${ds.length ? ds.join(', ') : 'nenhuma sessão marcada ainda'}${pk.fim ? `. Período: <b>${br(pk.inicio).slice(0, 5)} a ${br(pk.fim).slice(0, 5)}</b>` : ''}.${pk.faltam > 0 ? ` Faltam marcar ${pk.faltam} sessão${pk.faltam > 1 ? 'ões' : ''} pra completar.` : ''}</div>`;
@@ -800,7 +830,7 @@
     if (d.status === 'pago' && !d.data) return err('Informe a data do pagamento.');
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
-      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : '', inicio: d.inicio, area: x ? P.areaSess(x) : pf ? LM.areaOf(pf.especialidade) : 'outros',
+      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : '', inicio: d.inicio, area: x ? P.areaSess(x) : pf ? (d.pservico || LM.areaOf(pf.especialidade)) : 'outros',
         prof_email: pf ? pf.email : '', prof_nome: pf ? pf.nome : '', sessoes: d.sessoes,
         descricao: x ? br(dateOf(x.start)) + ' ' + hhmm(x.start) : d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs, status: d.status, vencimento: d.vencimento }, S.user.email, S.role.staff);
     } catch (e) { btn.disabled = false; return err(e.message); }
@@ -852,11 +882,11 @@
         <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e sessão de paciente de pacote que não entrou em nenhum pacote. Plano de saúde fica de fora por enquanto.</p>`;
     } else if (S.finTab === 'repasses') {
       el.innerHTML = r.profs.length ? r.profs.map((b, i) => `<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${esc(LM.AREA_NOMES[b.area])} · ${brl(b.unit)} por sessão</div></div>
+          <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${b.semRepasse ? 'Não recebe repasse' : b.servicos.length ? b.servicos.map(x => `${esc(x.nome)}: ${x.sessoes} × ${brl(x.unit)}${x.unit ? '' : ' <span style="color:var(--amber)">(sem valor de repasse na tabela)</span>'}`).join(' · ') : esc(LM.AREA_NOMES[b.area] || '')}</div></div>
           <div class="fine">${b.realizadas} realizada${b.realizadas === 1 ? '' : 's'} · ${b.faltas_dia} falta${b.faltas_dia === 1 ? '' : 's'} não justificada${b.faltas_dia === 1 ? '' : 's'} · ${b.justificadas} justificada${b.justificadas === 1 ? '' : 's'}${b.canceladas ? ' · ' + b.canceladas + ' cancelada' + (b.canceladas === 1 ? '' : 's') + ' (plano)' : ''}${b.futuras ? ' · ' + b.futuras + ' ainda marcada' + (b.futuras === 1 ? '' : 's') : ''}</div>
           <div style="text-align:right;min-width:120px"><b style="font-size:1.1rem">${brl(b.valor)}</b><div class="fine">${b.pago ? (b.pago >= b.valor ? '<span style="color:var(--green)">pago</span>' : 'pago ' + brl(b.pago)) : 'a pagar'}</div></div>
           <button class="btn small" data-act="rep-pay" data-i="${i}">Registrar pagamento</button><button class="btn small" data-act="rep-doc" data-i="${i}">Demonstrativo</button><button class="btn small ghost" data-act="rep-det" data-i="${i}">Ver sessões</button></div>
-          <div id="repdet${i}" class="hidden" style="margin-top:10px">${b.sessoes.map(x => `<div class="fine">${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.patientName)} · ${ST_LABEL[x.status]}${x.status === 'justificada' || x.status === 'cancelada' ? ' (não conta)' : x.status === 'futura' ? '' : ' (conta)'}</div>`).join('')}
+          <div id="repdet${i}" class="hidden" style="margin-top:10px">${b.sessoes.map(x => `<div class="fine">${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.patientName)} · ${esc(x.servicoNome)} · ${ST_LABEL[x.status]}${x.status === 'justificada' || x.status === 'cancelada' ? ' (não conta)' : x.status === 'futura' ? '' : ' · ' + brl(x.unit)}</div>`).join('')}
           ${b.pagamentos.map(p => `<div class="fine" style="color:var(--green)">Pago ${brl(p.valor)} em ${br(p.pago_em)}${p.comprovante ? ' · ' + esc(p.comprovante) : ''}</div>`).join('')}</div></div>`).join('') +
         '<p class="fine">Conta sessão realizada e falta não justificada. Falta justificada e falta de plano de saúde (cancelado) não contam. Sessão com 2 profissionais conta pros dois. O repasse do mês é pago no dia 5 do mês seguinte.</p>'
         : '<div class="card"><div class="empty">Nenhuma sessão neste mês.</div></div>';
@@ -865,11 +895,13 @@
       Promise.all([LM.getPrices(S.G, cfg), LM.getFinConfig(S.G, cfg)]).then(([pr, fc]) => {
         if (S.finTab !== 'config' || !document.getElementById('finbody')) return;
         const num = v => v === '' || isNaN(v) ? '' : String(v).replace('.', ',');
-        el.innerHTML = `<form data-submit="fincfg" novalidate><div class="card"><table class="tbl"><thead><tr><th>Área</th><th>Sessão avulsa</th><th>Pacote</th><th>Sessões no pacote</th><th>Repasse por sessão</th></tr></thead><tbody>${pr.map(p => {
+        el.innerHTML = `<form data-submit="fincfg" novalidate><div class="card"><table class="tbl"><thead><tr><th>Serviço</th><th>Sessão avulsa</th><th>Pacote</th><th>Sessões no pacote</th><th>Repasse por sessão</th></tr></thead><tbody>${pr.map(p => {
           const rp = fc.repasses.find(x => x.area === p.area) || {};
-          return `<tr><td><b>${esc(LM.AREA_NOMES[p.area] || p.nome)}</b></td><td><input name="s_${p.area}" value="${num(p.sessao)}" inputmode="decimal" style="max-width:110px"></td><td><input name="p_${p.area}" value="${num(p.pacote)}" inputmode="decimal" style="max-width:110px"></td>
+          return `<tr><td>${LM.AREA_NOMES[p.area] ? `<b>${esc(LM.AREA_NOMES[p.area])}</b>` : `<input name="nome_${p.area}" value="${esc(p.nome)}" maxlength="60" style="max-width:220px">`}</td><td><input name="s_${p.area}" value="${num(p.sessao)}" inputmode="decimal" style="max-width:110px"></td><td><input name="p_${p.area}" value="${num(p.pacote)}" inputmode="decimal" style="max-width:110px"></td>
             <td><input name="n_${p.area}" value="${p.sessoes_pacote}" type="number" min="1" max="31" style="max-width:80px"></td><td><input name="r_${p.area}" value="${num(rp.valor_sessao)}" inputmode="decimal" style="max-width:110px"></td></tr>`;
-        }).join('')}</tbody></table></div>
+        }).join('')}</tbody></table>
+          <div class="pad" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line)"><input id="novoserv" placeholder="Novo serviço. Ex.: Devolutiva, Avaliação fono" maxlength="60" style="max-width:320px"><button type="button" class="btn small" data-act="serv-add">Adicionar serviço</button>
+            <span class="fine">Avaliação neuropsicológica só aparece pra profissional da psicologia.</span></div></div>
         <div class="card pad" style="margin-top:14px"><div class="grid2"><div class="field"><label>Imposto sobre o recebido (%)</label><input name="imposto_pct" value="${num(fc.imposto_pct === '' ? '' : Number(fc.imposto_pct))}" inputmode="decimal" placeholder="Ex.: 6">
           <div class="fine">Simples Nacional: a alíquota efetiva depende do anexo (III ou V, pelo Fator R) e do faturamento dos últimos 12 meses. Pegue o número com o contador. Deixe em branco se ainda não souber.</div></div></div>
           <div class="note info">Os preços aparecem pra recepção quando ela lança um pagamento. O repasse e o imposto só administrador e gerente veem.</div><div id="cfgerr"></div>
@@ -881,18 +913,34 @@
   async function submitFinCfg(f) {
     const d = Object.fromEntries(new FormData(f)), { pr, fc } = S._finCfg;
     const err = m => { document.getElementById('cfgerr').innerHTML = `<div class="note bad">${esc(m)}</div>`; };
-    const prices = pr.map(p => ({ area: p.area, nome: p.nome, sessao: d['s_' + p.area] || '', pacote: d['p_' + p.area] || '', sessoes_pacote: d['n_' + p.area] || 4 }));
-    const repasses = pr.map(p => ({ area: p.area, valor_sessao: d['r_' + p.area] || '' }));
+    const nm = p => (d['nome_' + p.area] || p.nome || '').trim();
+    if (pr.some(p => !LM.AREA_NOMES[p.area] && !nm(p))) return err('Dê um nome pra cada serviço.');
+    const prices = pr.map(p => ({ area: p.area, nome: nm(p), sessao: d['s_' + p.area] || '', pacote: d['p_' + p.area] || '', sessoes_pacote: d['n_' + p.area] || 4 }));
+    const repasses = pr.map(p => ({ area: p.area, nome: nm(p), valor_sessao: d['r_' + p.area] || '' }));
     try {
       await LM.savePrices(S.G, cfg, prices, S.user.email, S.role.staff);
       await LM.saveFinConfig(S.G, cfg, { imposto_pct: d.imposto_pct || '', repasses }, S.user.email, S.role.staff);
     } catch (e) { return err(e.message); }
     toast('Configurações salvas.'); S.finTab = 'config'; viewFinanceiro().catch(fail);
   }
+  function servAdd() {
+    const inp = document.getElementById('novoserv'), nome = (inp && inp.value || '').trim();
+    if (!nome) return toast('Escreva o nome do serviço.', true);
+    const C = S._finCfg; if (!C) return;
+    if (C.pr.some(p => (p.nome || LM.AREA_NOMES[p.area] || '').toLowerCase() === nome.toLowerCase())) return toast('Esse serviço já existe.', true);
+    const key = 's' + Date.now().toString(36);
+    const f = document.querySelector('form[data-submit="fincfg"]');
+    const keep = Object.fromEntries(new FormData(f));   // não perde o que já foi digitado
+    C.pr.push({ area: key, nome, sessao: NaN, pacote: NaN, sessoes_pacote: 4 });
+    const tb = f.querySelector('tbody');
+    tb.insertAdjacentHTML('beforeend', `<tr><td><input name="nome_${key}" value="${esc(nome)}" maxlength="60" style="max-width:220px"></td><td><input name="s_${key}" inputmode="decimal" style="max-width:110px"></td><td><input name="p_${key}" inputmode="decimal" style="max-width:110px"></td><td><input name="n_${key}" value="4" type="number" min="1" max="31" style="max-width:80px"></td><td><input name="r_${key}" inputmode="decimal" style="max-width:110px"></td></tr>`);
+    Object.entries(keep).forEach(([k, v]) => { const x = f.elements[k]; if (x) x.value = v; });
+    inp.value = ''; toast('Preencha os valores e clique em Salvar.');
+  }
   function repPay(i) {
     const b = S.fin.profs[i]; S._rep = b;
     const falta = Math.max(0, Math.round((b.valor - b.pago) * 100) / 100);
-    modal('Pagamento de repasse', `<div class="ptbox"><b>${esc(b.nome)}</b><span>${ymLabel(S.fin.ym)} · ${b.contam} sessões que contam × ${brl(b.unit)} = ${brl(b.valor)}</span>${b.pago ? `<span>Já pago: ${brl(b.pago)}</span>` : ''}</div>
+    modal('Pagamento de repasse', `<div class="ptbox"><b>${esc(b.nome)}</b><span>${ymLabel(S.fin.ym)} · ${b.servicos.map(x => `${x.sessoes} ${esc(x.nome)} × ${brl(x.unit)}`).join(' + ') || '0 sessões'} = ${brl(b.valor)}</span>${b.pago ? `<span>Já pago: ${brl(b.pago)}</span>` : ''}</div>
       <div class="grid2"><div class="field"><label>Valor pago <span class="req">*</span></label><input name="valor" value="${String(falta).replace('.', ',')}" inputmode="decimal"></div><div class="field"><label>Pago em</label><input type="date" name="pago_em" value="${LM.today()}"></div></div>
       <div class="field"><label>Nota fiscal ou recibo do profissional</label><input name="comprovante" placeholder="Ex.: NF 123, recibo, Pix" maxlength="120"></div><div class="field"><label>Observação</label><input name="obs" maxlength="300"></div><div id="reperr"></div>`,
       `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Registrar</button>`, { form: 'rep' });
@@ -902,8 +950,8 @@
     const b = S.fin.profs[i], clinic = await loadClinic();
     const st = S.role.staff.find(x => LM.normEmail(x.email) === LM.normEmail(b.email)) || {};
     const e = v => esc(v);
-    const linhas = b.sessoes.filter(x => x.status !== 'futura').map(x => `<tr><td>${br(dateOf(x.start))} ${hhmm(x.start)}</td><td>${e(x.patientName)}</td><td>${ST_LABEL[x.status]}</td><td style="text-align:right">${x.status === 'justificada' || x.status === 'cancelada' ? '-' : brl(b.unit)}</td></tr>`).join('');
-    const body = `<table class="mt"><tr><th>Profissional</th><td>${e(b.nome)}${st.registro ? ' · ' + e(st.registro) : ''}</td></tr><tr><th>Mês</th><td>${ymLabel(S.fin.ym)}</td></tr><tr><th>Valor por sessão</th><td>${brl(b.unit)} (${e(LM.AREA_NOMES[b.area])})</td></tr></table>
+    const linhas = b.sessoes.filter(x => x.status !== 'futura').map(x => `<tr><td>${br(dateOf(x.start))} ${hhmm(x.start)}</td><td>${e(x.patientName)}</td><td>${e(x.servicoNome)} · ${ST_LABEL[x.status]}</td><td style="text-align:right">${x.status === 'justificada' || x.status === 'cancelada' ? '-' : brl(x.unit)}</td></tr>`).join('');
+    const body = `<table class="mt"><tr><th>Profissional</th><td>${e(b.nome)}${st.registro ? ' · ' + e(st.registro) : ''}</td></tr><tr><th>Mês</th><td>${ymLabel(S.fin.ym)}</td></tr><tr><th>Valor por sessão</th><td>${b.servicos.map(x => `${e(x.nome)}: ${brl(x.unit)}`).join('<br>') || '-'}</td></tr></table>
       <h2>Sessões</h2><table class="mt"><tr><th>Data</th><th>Paciente</th><th>Situação</th><th style="text-align:right">Repasse</th></tr>${linhas}
       <tr><th colspan="3">Total (${b.contam} sessões que contam)</th><th style="text-align:right">${brl(b.valor)}</th></tr></table>
       ${b.pagamentos.length ? '<h2>Pagamentos</h2>' + b.pagamentos.map(p => `<p>${brl(p.valor)} pago em ${br(p.pago_em)}${p.comprovante ? ' · ' + e(p.comprovante) : ''}</p>`).join('') : ''}
@@ -1183,6 +1231,7 @@
       </div>
       <div class="field"><label>WhatsApp</label><input type="tel" name="telefone" value="${esc(s.telefone || '')}" placeholder="(DDD) 99999-9999" autocomplete="off"><div class="fine">Usado pra mandar avisos pra pessoa, como evolução pendente.</div></div>
       <div class="field"><label>Registro profissional</label><input name="registro" value="${esc(s.registro || '')}" placeholder="Ex.: CRP 05/12345, CRFa 1-12345, CREFITO-2 123456-F"><div class="fine">Sai embaixo da assinatura nas evoluções e anamneses, pronto pro carimbo.</div></div>
+      <div class="field"><label class="check"><input type="checkbox" name="semrep" value="1" ${s.semRepasse ? 'checked' : ''}> Não recebe repasse (ex.: sócia ou dona da clínica)</label></div>
       <div class="field ${s.perfil === 'terapeuta' ? 'hidden' : ''}" id="atendewrap"><label class="check"><input type="checkbox" name="atende" value="1" ${s.atende ? 'checked' : ''}> Também atende pacientes (ganha agenda e evoluções próprias)</label></div>
       <div class="note info">Lembrete: o e-mail também precisa estar em "Usuários de teste" no Google Cloud enquanto o app estiver em modo de teste.</div>
       <div id="staffres"></div>`,
@@ -1219,7 +1268,7 @@
     if (!d.perfil) { box.innerHTML = '<div class="note bad">Escolha o perfil.</div>'; return; }
     box.innerHTML = '<div class="note info"><span class="spin"></span>Criando agenda e liberando acessos. Pode levar alguns segundos.</div>';
     let r;
-    try { r = await LM.saveStaff(S.G, cfg, { email: d.email, nome: d.nome, perfil: d.perfil, especialidade: d.especialidade, registro: d.registro, telefone: d.telefone, atende: d.atende === '1' }, S.user.email); }
+    try { r = await LM.saveStaff(S.G, cfg, { email: d.email, nome: d.nome, perfil: d.perfil, especialidade: d.especialidade, registro: d.registro, telefone: d.telefone, atende: d.atende === '1', semRepasse: d.semrep === '1' }, S.user.email); }
     catch (e) { box.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
     if (r.failed.length) box.innerHTML = '<div class="note ok">Pessoa salva.</div>' + failureHtml(r.failed);
     else { closeModal(); toast('Acesso salvo.'); }
@@ -1579,6 +1628,7 @@
     'add-prof': () => addProfRow(),
     'rm-prof': el => el.closest('.prof-row').remove(),
     appt: el => apptDetail(Number(el.dataset.i)),
+    'serv-add': () => servAdd(),
     'ag-mode': el => { S.agMode = el.dataset.m; return viewAgenda(); },
     'ag-dia': el => { S.agMode = 'dia'; S.date = el.dataset.d; return viewAgenda(); },
     falta: el => marcaFalta(Number(el.dataset.i), el.dataset.t),
@@ -1697,11 +1747,17 @@
     prof: el => {
       const first = document.querySelector('select.prof');
       const room = document.getElementById('roomsel');
-      if (el !== first || !room || room.value) return;
       const s = S.role.staff.find(x => LM.normEmail(x.email) === LM.normEmail(el.value));
+      const sv = document.getElementById('servsel');
+      if (el === first && sv && s) {
+        const ops = LM.servicosPara(S._prices, s.especialidade), want = LM.areaOf(s.especialidade);
+        sv.innerHTML = ops.map(x => `<option value="${esc(x.key)}" ${x.key === want ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
+      }
+      if (el !== first || !room || room.value) return;
       const k = LM.defaultRoomFor(s && s.especialidade);
       if (k) room.value = k;
     },
+    'serv-set': el => servSet(el),
     patsel: el => {
       const p = S.patients.find(x => x.id === el.value), box = document.getElementById('patinfo');
       if (!p || !box) return;
@@ -1720,7 +1776,7 @@
     'conf-h': el => { S.confHours = Number(el.value); viewConfirmacoes(); },
     'anam-area': el => { const q = document.getElementById('areaq'); if (q) q.textContent = el.value ? window.LMDocs.AREAS[el.value][1] : ''; },
     perfil: () => syncPerfil(),
-    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(), 'pay-prev': () => payPrev(), 'pay-st': () => { S._payStatusOnly = true; payTipo(); },
+    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(), 'pay-prev': () => payPrev(), 'pay-serv': () => { S._payServOnly = true; payTipo(); }, 'pay-st': () => { S._payStatusOnly = true; payTipo(); },
     'fin-nf': el => { S.finSemNF = el.checked; paintFin(); }
   };
   const INPUTS = {
