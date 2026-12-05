@@ -202,8 +202,33 @@
         const d = await req('GET', `${SHEETS}/${id}/values/${enc(range)}?valueRenderOption=FORMATTED_VALUE`);
         return d.values || [];
       },
-      appendValues: (id, range, values) =>
-        req('POST', `${SHEETS}/${id}/values/${enc(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values }),
+      /* Grava linhas novas logo abaixo da última linha com algo na coluna A.
+         Não usa o "append" do Google: ele adivinha onde a tabela começa e, se alguém mexeu na planilha à mão,
+         pode gravar deslocado pro lado (o sistema não acha). Aqui a linha vai sempre na coluna A, e confere depois. */
+      appendValues: async (id, range, values) => {
+        const tab = range.slice(0, range.indexOf('!')), last = range.split(':').pop().replace(/[0-9]/g, '');
+        const get = async r => ((await req('GET', `${SHEETS}/${id}/values/${enc(r)}?valueRenderOption=UNFORMATTED_VALUE`)).values || []);
+        const vazio = rows => !rows.some(r => (r || []).some(c => String(c == null ? '' : c).trim()));
+        const put = async (r) => {
+          try { return await req('PUT', `${SHEETS}/${id}/values/${enc(r)}?valueInputOption=RAW`, { values }); }
+          catch (e) {
+            if (e.status !== 400 || !/grid|limit|exceed/i.test(e.message || '')) throw e;
+            const meta = await req('GET', `${SHEETS}/${id}?fields=${enc('sheets.properties(sheetId,title)')}`);
+            const sh = (meta.sheets || []).find(x => x.properties.title === tab);
+            await req('POST', `${SHEETS}/${id}:batchUpdate`, { requests: [{ appendDimension: { sheetId: sh.properties.sheetId || 0, dimension: 'ROWS', length: 500 } }] });
+            return req('PUT', `${SHEETS}/${id}/values/${enc(r)}?valueInputOption=RAW`, { values });
+          }
+        };
+        let start = (await get(`${tab}!A:A`)).length + 1;
+        for (let t = 0; t < 30; t++, start++) {
+          const end = start + values.length - 1, alvo = `${tab}!A${start}:${last}${end}`;
+          if (!vazio(await get(alvo))) continue;   // linha ocupada (sobra de edição manual ou gravação ao mesmo tempo): tenta a de baixo
+          await put(alvo);
+          const chk = await get(`${tab}!A${start}:A${end}`);
+          if (values.every((v, i) => String((chk[i] || [])[0] == null ? '' : chk[i][0]) === String(v[0]))) return { updates: { updatedRange: alvo } };
+        }
+        throw new Error('Não consegui gravar na planilha. Tente de novo em alguns segundos.');
+      },
       updateValues: (id, range, values) =>
         req('PUT', `${SHEETS}/${id}/values/${enc(range)}?valueInputOption=RAW`, { values }),
       sheetMeta: id => req('GET', `${SHEETS}/${id}?fields=${enc('sheets(properties(sheetId,title),protectedRanges(protectedRangeId,description,range,editors))')}`),
