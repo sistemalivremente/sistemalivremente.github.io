@@ -600,29 +600,62 @@
     return true;
   }
 
-  /* Pacote do mês, por profissional. Sessão paga como avulsa não entra no pacote.
-     Falta justificada e cancelada (plano) não gastam sessão do pacote. */
-  async function packageUsage(G, cfg, patient, ym) {
-    ym = ym || today().slice(0, 7);
-    const { from, to } = monthRange(ym);
-    const [sess, recs] = await Promise.all([sessionsBetween(G, cfg, from, to), listReceipts(G, cfg, { patientId: patient.id }).catch(() => [])]);
-    const mine = sess.filter(s => s.patientId === patient.id);
-    const avulsa = new Set(recs.filter(r => r.tipo === 'sessao').map(r => r.referencia));
-    const pacs = recs.filter(r => r.tipo === 'pacote' && r.referencia === ym);
-    const now = Date.now(), byProf = {};
-    mine.forEach(s => s.therapists.forEach(t => {
-      const k = normEmail(t.email);
-      const b = byProf[k] = byProf[k] || { email: t.email, nome: t.nome, feitas: 0, marcadas: 0, avulsas: 0 };
-      if (avulsa.has(s.ref) || s.pago) { b.avulsas++; return; }
-      const st = sessionStatus(s, now);
-      if (st === 'futura') b.marcadas++; else if (contaRepasse(st)) b.feitas++;
+  /* ---------- pagamento de cada sessão: avulsa, pacote ou sem pagamento ----------
+     Pacote = N sessões com um profissional, a partir da sessão em que começa (pode passar de um mês pro outro).
+     Sessão paga avulsa fica fora. Falta justificada e cancelada (plano) não gastam sessão: viram reposição.
+     Pacote antigo (lançado por mês, sem início) começa no dia 1 daquele mês. */
+  function pacoteInicio(r) { return r.inicio || ((r.referencia || '').length === 7 ? r.referencia + '-01' : String(r.referencia || '').slice(0, 10)); }
+  function coverage(sessions, receipts, patient, now) {
+    now = now || Date.now();
+    const out = {}, avulsa = new Set(receipts.filter(r => r.tipo === 'sessao').map(r => r.referencia));
+    const mine = sessions.filter(s => s.patientId === patient.id).sort((a, b) => msOf(a.start) - msOf(b.start));
+    mine.forEach(s => { if (avulsa.has(s.ref) || s.pago) out[s.ref] = { kind: 'avulsa', rec: receipts.find(r => r.tipo === 'sessao' && r.referencia === s.ref) || null }; });
+    const pacs = receipts.filter(r => r.tipo === 'pacote').map(r => Object.assign({}, r, { _ini: pacoteInicio(r) })).sort((a, b) => (a._ini + a.lancado_em).localeCompare(b._ini + b.lancado_em));
+    const packs = pacs.map(r => {
+      const total = Number(r.sessoes) || Number(patient.pacote_sessoes) || 4;
+      const itens = [];
+      for (const s of mine) {
+        if (itens.length >= total) break;
+        if (out[s.ref] || s.start.slice(0, 10) < r._ini) continue;
+        if (r.prof_email && !s.therapists.some(t => normEmail(t.email) === normEmail(r.prof_email))) continue;
+        const st = sessionStatus(s, now);
+        if (st === 'justificada' || st === 'cancelada') continue;
+        itens.push(s); out[s.ref] = { kind: 'pacote', rec: r, n: itens.length, total };
+      }
+      const feitas = itens.filter(s => sessionStatus(s, now) !== 'futura').length;
+      return { rec: r, inicio: r._ini, prof_email: r.prof_email || '', prof_nome: r.prof_nome || '', total, valor: r.valor, pago: r.status === 'pago',
+        sessoes: itens, feitas, marcadas: itens.length - feitas, faltam: total - itens.length, fim: itens.length === total ? itens[itens.length - 1].start.slice(0, 10) : '' };
+    });
+    return { bySession: out, packs };
+  }
+  /* Sessões de um paciente (todas as salas) num período. */
+  async function patientSessions(G, cfg, patientId, from, to) {
+    const min = toISO(from, '00:00'), max = toISO(addDays(to, 1), '00:00'), out = [];
+    await Promise.all(ROOMS.map(async r => {
+      const evs = await G.listEvents(cfg.ROOMS[r.key], min, max, { privateExtendedProperty: 'patientId=' + patientId });
+      evs.forEach(e => { if (e.start && e.start.dateTime && e.status !== 'cancelled' && propsOf(e).lm === '1') out.push(sessionOf(r.key, e)); });
     }));
-    pacs.filter(r => r.prof_email && !byProf[normEmail(r.prof_email)]).forEach(r => { byProf[normEmail(r.prof_email)] = { email: r.prof_email, nome: r.prof_nome || r.prof_email, feitas: 0, marcadas: 0, avulsas: 0 }; });
-    return Object.values(byProf).map(b => {
-      const meus = pacs.filter(r => r.prof_email ? normEmail(r.prof_email) === normEmail(b.email) : true);
-      const total = meus.reduce((n, r) => n + (Number(r.sessoes) || 0), 0) || (meus.length ? Number(patient.pacote_sessoes) || 0 : 0);
-      return Object.assign(b, { ym, lancado: meus.length > 0, pago: meus.length > 0 && meus.every(r => r.status === 'pago'), valor: meus.reduce((n, r) => n + (r.valor || 0), 0), total, left: total - b.feitas - b.marcadas });
-    }).sort(byName);
+    return out.sort((a, b) => msOf(a.start) - msOf(b.start));
+  }
+  /* Pacotes do paciente (últimos 4 meses) e como está cada um. */
+  async function packageUsage(G, cfg, patient) {
+    const from = addDays(today(), -120), to = addDays(today(), 120);
+    const [sess, recs] = await Promise.all([patientSessions(G, cfg, patient.id, from, to), listReceipts(G, cfg, { patientId: patient.id }).catch(() => [])]);
+    const cov = coverage(sess, recs, patient);
+    const semPag = sess.filter(s => !cov.bySession[s.ref] && s.pagamento !== 'plano' && contaRepasse(sessionStatus(s)));
+    return { packs: cov.packs.filter(p => !p.fim || p.fim >= addDays(today(), -45)), semPagamento: semPag, sessions: sess, coverage: cov };
+  }
+  /* Pagamento de uma sessão da agenda. */
+  async function sessionPayment(G, cfg, appt, patient) {
+    if (appt.pagamento === 'plano' || (patient && patient.pagamento === 'plano')) return { kind: 'plano' };
+    const d = appt.start.slice(0, 10);
+    const [sess, recs] = await Promise.all([patientSessions(G, cfg, appt.patientId, addDays(d, -120), addDays(d, 60)), listReceipts(G, cfg, { patientId: appt.patientId })]);
+    const ref = appt.roomKey + '|' + appt.eventId;
+    const c = coverage(sess, recs, patient || { id: appt.patientId }).bySession[ref];
+    if (!c) return { kind: 'nada' };
+    if (c.kind === 'avulsa') return { kind: 'avulsa', aberto: c.rec && c.rec.status === 'aberto' };
+    const pk = coverage(sess, recs, patient || { id: appt.patientId }).packs.find(p => p.rec.id === c.rec.id);
+    return { kind: 'pacote', n: c.n, total: c.total, aberto: c.rec.status === 'aberto', inicio: pk.inicio, fim: pk.fim, prof_nome: c.rec.prof_nome || '' };
   }
 
   /* ---------- agenda ---------- */
@@ -632,8 +665,9 @@
     return p.therCal ? [{ email: p.therapistEmail, nome: p.therapistName, calId: p.therCal }] : [];
   }
 
-  async function listDay(G, cfg, date) {
-    const { min, max } = dayRange(date);
+  async function listDay(G, cfg, date, days) {
+    const { min } = dayRange(date);
+    const max = days > 1 ? toISO(addDays(date, days), '00:00') : dayRange(date).max;
     const out = [];
     await Promise.all(ROOMS.map(async r => {
       const evs = await G.listEvents(cfg.ROOMS[r.key], min, max);
@@ -1096,7 +1130,7 @@
   /* ---------- financeiro ----------
      Recebimentos: planilha que a recepção também usa (só lança e vê se está pago).
      Financeiro: planilha só de admin e gerente (repasses, imposto, resumo do mês). */
-  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado', 'status', 'vencimento', 'prof_email', 'prof_nome', 'sessoes'];
+  const REC_HEADERS = ['id', 'data', 'paciente_id', 'paciente_nome', 'tipo', 'referencia', 'area', 'descricao', 'valor', 'forma', 'obs', 'lancado_por', 'lancado_em', 'nf_numero', 'nf_data', 'cancelado', 'status', 'vencimento', 'prof_email', 'prof_nome', 'sessoes', 'inicio'];
   /* status: 'pago' (data = dia do pagamento) ou 'aberto' (cobrança lançada, ainda não paga; data fica vazia). Linha antiga sem status = pago. */
   const PRECO_HEADERS = ['area', 'nome', 'sessao', 'pacote', 'sessoes_pacote'];
   const REP_HEADERS = ['area', 'nome', 'valor_sessao'];
@@ -1199,7 +1233,10 @@
     if (!TIPOS_REC[input.tipo]) throw new Error('Escolha o que foi pago.');
     if (!input.paciente_id) throw new Error('Escolha o paciente.');
     if (input.tipo === 'sessao' && !input.referencia) throw new Error('Escolha a sessão.');
-    if (input.tipo === 'pacote' && !/^\d{4}-\d{2}$/.test(input.referencia || '')) throw new Error('Escolha o mês do pacote.');
+    if (input.tipo === 'pacote') {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.inicio || '')) throw new Error('Escolha a sessão em que o pacote começa.');
+      input.referencia = input.inicio.slice(0, 7);
+    }
     if (input.tipo === 'pacote' && !input.prof_email) throw new Error('Escolha o profissional do pacote.');
     const sessoes = input.tipo === 'pacote' ? Number(input.sessoes) : 0;
     if (input.tipo === 'pacote' && !(sessoes >= 1 && sessoes <= 31)) throw new Error('Informe quantas sessões o pacote cobre.');
@@ -1210,7 +1247,8 @@
     const r = { id: uuid(), status, vencimento: status === 'aberto' ? (input.vencimento || today()) : '', data: status === 'pago' ? input.data : '', paciente_id: input.paciente_id, paciente_nome: input.paciente_nome || '', tipo: input.tipo, referencia: input.referencia || '',
       area: input.area || '', descricao: String(input.descricao || '').trim().slice(0, 200), valor: String(valor), forma: status === 'pago' ? input.forma : '', obs: String(input.obs || '').trim().slice(0, 300),
       lancado_por: who, lancado_em: new Date().toISOString(), nf_numero: '', nf_data: '', cancelado: '',
-      prof_email: input.tipo === 'pacote' ? normEmail(input.prof_email) : '', prof_nome: input.tipo === 'pacote' ? String(input.prof_nome || '') : '', sessoes: sessoes ? String(sessoes) : '' };
+      prof_email: input.tipo === 'pacote' ? normEmail(input.prof_email) : '', prof_nome: input.tipo === 'pacote' ? String(input.prof_nome || '') : '', sessoes: sessoes ? String(sessoes) : '',
+      inicio: input.tipo === 'pacote' ? input.inicio : '' };
     await G.appendValues(rec, `Recebimentos!A:${REC_COL}`, [toRow(REC_HEADERS, r)]);
     if (r.tipo === 'sessao' && status === 'pago') {
       const [rk, ev] = r.referencia.split('|');
@@ -1272,6 +1310,11 @@
     await G.updateValues(rec, `Recebimentos!${col(c)}${r._row}:${col(c + 1)}${r._row}`, [[String(numero || '').trim(), numero ? (data || today()) : '']]);
   }
 
+  function sessionOf(roomKey, e) {
+    const p = propsOf(e);
+    return { roomKey, eventId: e.id, ref: roomKey + '|' + e.id, start: e.start.dateTime, end: e.end.dateTime, patientId: p.patientId, patientName: p.patientName,
+      pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '', evo: p.evo || '', falta: p.falta || '' };
+  }
   /* Sessões de um período, com o que importa pro financeiro */
   async function sessionsBetween(G, cfg, from, to) {
     const min = toISO(from, '00:00'), max = toISO(addDays(to, 1), '00:00');
@@ -1280,9 +1323,7 @@
       const evs = await G.listEvents(cfg.ROOMS[r.key], min, max, { privateExtendedProperty: 'lm=1' });
       evs.forEach(e => {
         if (!e.start || !e.start.dateTime || e.status === 'cancelled') return;
-        const p = propsOf(e);
-        out.push({ roomKey: r.key, eventId: e.id, ref: r.key + '|' + e.id, start: e.start.dateTime, end: e.end.dateTime, patientId: p.patientId, patientName: p.patientName,
-          pagamento: p.pagamento || '', therapists: therOf(p), conf: p.conf || '', confAt: p.confAt || '', pago: p.pago || '', evo: p.evo || '', falta: p.falta || '' });
+        out.push(sessionOf(r.key, e));
       });
     }));
     return out.sort((a, b) => msOf(a.start) - msOf(b.start));
@@ -1399,21 +1440,25 @@
     /* a receber: sessão particular que já aconteceu (ou falta no dia) sem pagamento e fora de pacote;
        pacote do mês por profissional sem lançamento */
     const pacById = {}; patients.forEach(p => { pacById[p.id] = p; });
-    const comLanc = new Set(todos.filter(r => r.tipo === 'sessao').map(r => r.referencia));
     const areaProf = email => areaOf(((staff.find(x => normEmail(x.email) === normEmail(email)) || {}).especialidade));
-    const cobre = (s, email) => todos.some(r => r.tipo === 'pacote' && r.paciente_id === s.patientId && r.referencia === s.start.slice(0, 7) && (!r.prof_email || normEmail(r.prof_email) === normEmail(email)));
-    const pendentes = sessions.filter(s => (contaRepasse(s.status)) && !s.pago && !comLanc.has(s.ref) && (pacById[s.patientId] || {}).pagamento !== 'pacote' && (s.pagamento || 'particular') === 'particular' && !s.therapists.some(t => cobre(s, t.email)))
-      .map(s => ({ tipo: 'sessao', patientId: s.patientId, patientName: s.patientName, ref: s.ref, start: s.start, status: s.status, area: areaProf(s.therapists[0] && s.therapists[0].email) }));
-    const pacotesMes = {};
-    sessions.forEach(s => {
-      const p = pacById[s.patientId];
-      if (!p || p.pagamento !== 'pacote' || comLanc.has(s.ref) || s.pago || !(contaRepasse(s.status) || s.status === 'futura')) return;
-      s.therapists.forEach(t => {
-        const k = p.id + '|' + normEmail(t.email);
-        if (!pacotesMes[k] && !cobre(s, t.email)) pacotesMes[k] = { tipo: 'pacote', patientId: p.id, patientName: p.nome, ref: ym, prof_email: t.email, prof_nome: t.nome, area: areaProf(t.email) };
+    /* cobertura olhando antes e depois do mês: pacote pode começar no mês anterior */
+    const largo = await sessionsBetween(G, cfg, addDays(from, -90), addDays(to, 60));
+    const doMes = new Set(sessions.map(x => x.ref));
+    const porPac = {}; largo.forEach(x => { (porPac[x.patientId] = porPac[x.patientId] || []).push(x); });
+    const recPac = {}; todos.forEach(r => { (recPac[r.paciente_id] = recPac[r.paciente_id] || []).push(r); });
+    const pendentes = [], grupos = {};
+    Object.keys(porPac).forEach(pid => {
+      const pac = pacById[pid] || { id: pid };
+      const cov = coverage(porPac[pid], recPac[pid] || [], pac).bySession;
+      porPac[pid].filter(x => doMes.has(x.ref) && !cov[x.ref] && x.pagamento !== 'plano' && pac.pagamento !== 'plano' && contaRepasse(sessionStatus(x, now))).forEach(x => {
+        const t = x.therapists[0] || {};
+        if (pac.pagamento === 'pacote') {
+          const k = pid + '|' + normEmail(t.email);
+          if (!grupos[k]) { grupos[k] = { tipo: 'pacote', patientId: pid, patientName: x.patientName, ref: ym, prof_email: t.email, prof_nome: t.nome, area: areaProf(t.email), datas: [] }; pendentes.push(grupos[k]); }
+          grupos[k].datas.push(x.start);
+        } else pendentes.push({ tipo: 'sessao', patientId: pid, patientName: x.patientName, ref: x.ref, start: x.start, status: sessionStatus(x, now), area: areaProf(t.email) });
       });
     });
-    Object.values(pacotesMes).forEach(x => pendentes.push(x));
     pendentes.forEach(x => { x.valor = priceFor(prices, x.area, x.tipo === 'pacote' ? 'pacote' : 'sessao'); });
     abertos.forEach(r => pendentes.unshift({ tipo: 'cobranca', rec: r, patientId: r.paciente_id, patientName: r.paciente_nome, ref: r.referencia, valor: r.valor, vencimento: r.vencimento }));
     return { ym, recebido, imposto_pct: isNaN(pct) ? '' : pct, imposto, repasses, resultado: Math.round((recebido - (imposto || 0) - repasses) * 100) / 100,
@@ -1424,7 +1469,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, STATUS, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,

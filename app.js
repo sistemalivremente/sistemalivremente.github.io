@@ -286,6 +286,7 @@
     return S.patients;
   }
   async function viewAgenda() {
+    if (S.agMode === 'semana') return viewSemana();
     const isToday = S.date === LM.today();
     main(header('Agenda', 'Atendimentos por sala', `<button class="btn primary" data-act="new-appt">${ic('plus')}Agendar</button>`) + `
       <div class="toolbar"><div class="datebox">
@@ -293,7 +294,8 @@
         <input type="date" id="dayin" value="${S.date}" data-change="day" aria-label="Dia">
         <button class="btn icon" data-act="day" data-n="1" aria-label="Próximo dia">${ic('right')}</button></div>
         <button class="btn" data-act="today" ${isToday ? 'disabled' : ''}>Hoje</button>
-        <span class="daylabel">${fmtDate(S.date)}</span></div>
+        <span class="daylabel">${fmtDate(S.date)}</span><span class="sp" style="flex:1"></span>
+        <button class="btn" data-act="ag-mode" data-m="semana">Próximos 7 dias</button></div>
       <div id="agbody"><div class="loading"><span class="spin"></span>Carregando...</div></div>`);
     const items = await LM.listDay(S.G, cfg, S.date);
     if (S.view !== 'agenda') return;
@@ -318,6 +320,23 @@
       }).join('')}</div>`;
     const body = document.querySelector('.sched .body');
     if (body) { const first = body.querySelector('.ev'); if (first) body.scrollTop = Math.max(0, first.offsetTop - 40); }
+  }
+  /* Lista dos próximos 7 dias, sem precisar abrir dia por dia */
+  async function viewSemana() {
+    const from = LM.today();
+    main(header('Agenda', 'Próximos 7 dias', `<button class="btn primary" data-act="new-appt">${ic('plus')}Agendar</button>`) + `
+      <div class="toolbar"><button class="btn" data-act="ag-mode" data-m="dia">${ic('left')}Ver por dia</button></div>
+      ${legenda()}<div id="agbody"><div class="loading"><span class="spin"></span>Carregando...</div></div>`);
+    const items = await LM.listDay(S.G, cfg, from, 7);
+    if (S.view !== 'agenda' || S.agMode !== 'semana') return;
+    S.items = items;
+    const dias = [];
+    for (let k = 0; k < 7; k++) dias.push(LM.addDays(from, k));
+    document.getElementById('agbody').innerHTML = dias.map(d => {
+      const its = items.map((a, i) => [a, i]).filter(([a]) => dateOf(a.start) === d);
+      return `<div class="dayg"><h4 style="display:flex;align-items:center;gap:8px">${d === from ? 'Hoje · ' : ''}${fmtDate(d)}<span class="chip ${its.length ? '' : 'gray'}">${its.length ? its.length + ' atendimento' + (its.length === 1 ? '' : 's') : 'livre'}</span><span class="sp" style="flex:1"></span>${its.length ? `<button class="btn small ghost" data-act="ag-dia" data-d="${d}">Abrir o dia</button>` : ''}</h4>
+        ${its.length ? `<div class="semana">${its.map(([a, i]) => a.manual ? evCard(a, i, 0) : `<button class="ev${evCls(a)}" style="position:static;width:100%;padding:8px 12px" data-act="appt" data-i="${i}"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)} · ${esc(roomLabel(a.roomKey))}${evMark(a)}</span><b>${esc(a.patientName)}</b><span class="pr">${esc(a.therapistName)}</span><span class="st">${esc(stOf(a).nome)}</span></button>`).join('')}</div>` : ''}</div>`;
+    }).join('');
   }
   function evCard(a, i, ri) {
     if (a.manual) return `<div class="ev manual" style="position:static;padding:10px 12px"><span class="tm">${hhmm(a.start)} às ${hhmm(a.end)}</span><b>${esc(a.title)}</b><span class="pr">Criado direto no Google Agenda</span></div>`;
@@ -366,13 +385,26 @@
           <div class="fine" style="margin-top:6px">${a.pagamento === 'plano' ? 'Plano de saúde: qualquer falta fica como cancelado.' : 'Faltou? Marque se foi justificada (atestado, imprevisto sério) ou não.'}</div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${a.falta !== 'just' ? `<button class="btn small" data-act="falta" data-i="${i}" data-t="just">${a.pagamento === 'plano' ? 'Faltou' : 'Falta justificada'}</button>` : ''}${a.falta !== 'injust' && a.pagamento !== 'plano' ? `<button class="btn small" data-act="falta" data-i="${i}" data-t="injust">Falta não justificada</button>` : ''}${a.falta ? `<button class="btn small ghost" data-act="falta" data-i="${i}" data-t="">Desfazer</button>` : ''}</div></dd>
         <dt>Confirmação</dt><dd>${confChip(a.conf)}${a.confObs ? `<div class="recado">“${esc(a.confObs)}”</div>` : ''}</dd>
-        <dt>Pagamento</dt><dd>${a.pago ? '<span class="chip green">✓ Pago</span>' : a.pagamento === 'pacote' ? '<span class="chip violet">Pacote</span> <span class="fine">pago no mês</span>' : a.pagamento === 'plano' ? '<span class="chip">Plano</span>' : '<span class="chip amber">Não pago</span>'}
-          ${!a.pago && a.pagamento !== 'plano' ? `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" ${a.pagamento === 'pacote' ? `data-prof="${esc((a.therapists[0] || {}).email || '')}"` : `data-ref="${esc(a.roomKey + '|' + a.eventId)}"`}>${a.pagamento === 'pacote' ? 'Lançar pacote' : 'Lançar pagamento'}</button>` : ''}</dd>
+        <dt>Pagamento</dt><dd id="apay"><span class="fine"><span class="spin"></span></span></dd>
         ${a.seriesId ? '<dt>Repetição</dt><dd>Faz parte de uma série semanal</dd>' : ''}
       </dl>`,
       `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="0">Cancelar este</button>
        ${a.seriesId ? `<button class="btn danger" data-act="do-cancel" data-i="${i}" data-all="1">Este e os próximos</button>` : ''}
        <span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
+    paintApay(a);
+  }
+  async function paintApay(a) {
+    const pat = (S.patients || []).find(x => x.id === a.patientId) || null;
+    let r;
+    try { r = await LM.sessionPayment(S.G, cfg, a, pat); } catch (e) { r = { kind: 'erro' }; }
+    const el = document.getElementById('apay'); if (!el) return;
+    const pac = (pat && pat.pagamento === 'pacote') || a.pagamento === 'pacote';
+    const btn = `<button class="btn small" style="margin-left:6px" data-act="pay-open" data-p="${esc(a.patientId || '')}" ${pac ? `data-prof="${esc((a.therapists[0] || {}).email || '')}"` : `data-ref="${esc(a.roomKey + '|' + a.eventId)}"`}>${pac ? 'Lançar pacote' : 'Lançar pagamento'}</button>`;
+    el.innerHTML = r.kind === 'plano' ? '<span class="chip">Plano de saúde</span>'
+      : r.kind === 'avulsa' ? (r.aberto ? '<span class="chip amber">Avulsa, a pagar</span>' : '<span class="chip green">✓ Avulsa paga</span>')
+      : r.kind === 'pacote' ? `<span class="chip ${r.aberto ? 'amber' : 'violet'}">Pacote, sessão ${r.n} de ${r.total}</span> <span class="fine">${r.fim ? br(r.inicio).slice(0, 5) + ' a ' + br(r.fim).slice(0, 5) : 'desde ' + br(r.inicio).slice(0, 5)}${r.aberto ? ' · a pagar' : ''}</span>`
+      : r.kind === 'erro' ? '<span class="fine">Não consegui ver os pagamentos.</span>'
+      : '<span class="chip amber">Sem pagamento</span>' + btn;
   }
 
   async function marcaFalta(i, tipo) {
@@ -506,8 +538,8 @@
           <div class="field"><label>Nº da carteirinha</label><input name="carteirinha" value="${esc(p.carteirinha || '')}"></div>
           <div class="field"><label>Validade</label><input type="date" name="validade_carteirinha" value="${esc(p.validade_carteirinha || '')}"></div></div></div>
         <div id="pag-pacote" class="${pag === 'pacote' ? '' : 'hidden'}"><div class="grid2">
-          <div class="field"><label>Sessões por mês (padrão) <span class="req">*</span></label><input type="number" min="1" max="200" name="pacote_sessoes" value="${esc(p.pacote_sessoes || '4')}"></div>
-          <div class="field"><input type="hidden" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"><p class="fine" style="margin:22px 0 0">Cada pacote é lançado em Pagamentos, por profissional, com o valor e as sessões que ele cobre.</p></div></div>
+          <div class="field"><label>Sessões do pacote (padrão) <span class="req">*</span></label><input type="number" min="1" max="200" name="pacote_sessoes" value="${esc(p.pacote_sessoes || '4')}"></div>
+          <div class="field"><input type="hidden" name="pacote_inicio" value="${esc(p.pacote_inicio || LM.today())}"><p class="fine" style="margin:22px 0 0">Cada pacote é lançado em Pagamentos, por profissional, com o valor, quantas sessões e em qual sessão começa.</p></div></div>
           <div id="pacuso"></div></div>
       </fieldset>
       ${p.id && isAdmin() ? `<fieldset class="fs"><legend>Histórico clínico</legend><p class="fine" style="margin:0 0 10px">Paciente mudou de terapeuta ou começou outra terapia? Libere a anamnese e as evoluções anteriores pro novo profissional ler. Ele não consegue alterar nada.</p><button type="button" class="btn small" data-act="hist-open" data-p="${esc(p.id)}">Liberar histórico pra um profissional</button></fieldset>` : ''}
@@ -519,11 +551,15 @@
     if (p.id) paintAnamBox(p);
     if (p.id) paintPayBox(p);
     if (p.id && pag === 'pacote') {
-      LM.packageUsage(S.G, cfg, p).then(list => {
+      LM.packageUsage(S.G, cfg, p).then(u => {
         const el = document.getElementById('pacuso'); if (!el) return;
-        el.innerHTML = list.length ? `<div class="sec-title" style="margin-top:4px">Pacotes de ${ymLabel(ymNow())}</div>` + list.map(u => !u.lancado
-          ? `<div class="note warn">${esc(u.nome)}: sem pacote lançado. ${u.feitas} feita${u.feitas === 1 ? '' : 's'}, ${u.marcadas} marcada${u.marcadas === 1 ? '' : 's'}${u.avulsas ? ', ' + u.avulsas + ' avulsa' + (u.avulsas === 1 ? '' : 's') + ' paga' + (u.avulsas === 1 ? '' : 's') : ''}.</div>`
-          : `<div class="note ${u.left < 0 ? 'bad' : u.left <= 1 ? 'warn' : 'info'}">${esc(u.nome)}: pacote de <b>${u.total}</b> (${brl(u.valor)}${u.pago ? ', pago' : ', a pagar'}). <b>${u.feitas}</b> feita${u.feitas === 1 ? '' : 's'}, <b>${u.marcadas}</b> marcada${u.marcadas === 1 ? '' : 's'}, <b>${Math.max(0, u.left)}</b> sobrando.${u.avulsas ? ' Fora do pacote: ' + u.avulsas + ' avulsa' + (u.avulsas === 1 ? '' : 's') + '.' : ''}${u.left < 0 ? ' Passou do pacote em ' + (-u.left) + '.' : ''}</div>`).join('') : '<p class="fine">Nenhuma sessão neste mês ainda.</p>';
+        const d5 = d => br(d).slice(0, 5);
+        el.innerHTML = (u.packs.length ? '<div class="sec-title" style="margin-top:4px">Pacotes</div>' + u.packs.slice().reverse().map(k => {
+          const cls = k.faltam > 0 ? 'warn' : k.marcadas === 0 ? 'ok' : k.marcadas <= 1 ? 'warn' : 'info';
+          return `<div class="note ${cls}"><b>${esc(k.prof_nome || 'Pacote')}</b>: ${k.total} sessões, ${brl(k.valor)}${k.pago ? ' pago' : ' a pagar'}. ${k.fim ? 'Período ' + d5(k.inicio) + ' a ' + d5(k.fim) : 'Desde ' + d5(k.inicio)}.<br>
+            ${k.sessoes.map(x => d5(dateOf(x.start)) + (LM.sessionStatus(x) === 'futura' ? '' : ' ✓')).join(' · ') || 'nenhuma sessão ainda'}${k.faltam > 0 ? ` · faltam marcar ${k.faltam}` : k.marcadas === 0 ? ' · terminou' : k.marcadas === 1 ? ' · última sessão marcada' : ''}</div>`;
+        }).join('') : '<p class="fine">Nenhum pacote lançado ainda.</p>') +
+          (u.semPagamento.length ? `<div class="note bad">Sem pagamento: ${u.semPagamento.map(x => d5(dateOf(x.start))).join(', ')}.</div>` : '');
       }).catch(() => {});
     }
   }
@@ -640,7 +676,7 @@
   const ymLabel = ym => { const [y, m] = ym.split('-'); return ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][+m - 1] + ' de ' + y; };
   const ymAdd = (ym, n) => { let [y, m] = ym.split('-').map(Number); m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + '-' + String(m).padStart(2, '0'); };
   const ST_LABEL = { realizada: 'em atendimento', finalizada: 'finalizada', falta_dia: 'falta não justificada', justificada: 'falta justificada', cancelada: 'cancelada (plano)', futura: 'marcada' };
-  const tipoTxt = r => r.tipo === 'pacote' ? 'Pacote ' + ymLabel(r.referencia) + (r.prof_nome ? ' · ' + r.prof_nome : '') + (r.sessoes ? ' · ' + r.sessoes + ' sess.' : '') : r.tipo === 'sessao' ? 'Sessão' + (r.descricao ? ' de ' + r.descricao : '') : (r.descricao || 'Outro');
+  const tipoTxt = r => r.tipo === 'pacote' ? (r.inicio ? 'Pacote de ' + (r.sessoes || '?') + ' sessões desde ' + br(r.inicio).slice(0, 5) : 'Pacote ' + ymLabel(r.referencia) + (r.sessoes ? ' · ' + r.sessoes + ' sess.' : '')) + (r.prof_nome ? ' · ' + r.prof_nome : '') : r.tipo === 'sessao' ? 'Sessão' + (r.descricao ? ' de ' + r.descricao : '') : (r.descricao || 'Outro');
   async function paintPayBox(p) {
     const el = document.getElementById('paybox'); if (!el) return;
     let list = [];
@@ -690,26 +726,28 @@
     const p = S.patients.find(x => x.id === el.dataset.p);
     if (!p) return toast('Paciente não encontrado.', true);
     S.role.staff = S.role.staff || await LM.listStaff(S.G, cfg);
-    const [prices, sess, recs] = await Promise.all([LM.getPrices(S.G, cfg), LM.sessionsBetween(S.G, cfg, LM.addDays(LM.today(), -75), LM.addDays(LM.today(), 45)), LM.listReceipts(S.G, cfg, { patientId: p.id })]);
-    const mine = sess.filter(x => x.patientId === p.id).reverse();
+    const [prices, sess, recs] = await Promise.all([LM.getPrices(S.G, cfg), LM.patientSessions(S.G, cfg, p.id, LM.addDays(LM.today(), -120), LM.addDays(LM.today(), 90)), LM.listReceipts(S.G, cfg, { patientId: p.id })]);
+    const cov = LM.coverage(sess, recs, p);
+    const mine = sess.slice().reverse();
+    const pagoTxt = x => { const c = cov.bySession[x.ref]; return !c ? '' : c.kind === 'avulsa' ? ' · já paga' : ' · pacote ' + c.n + '/' + c.total; };
     const areaSess = x => { const t = x.therapists[0]; const s = t && S.role.staff.find(y => LM.normEmail(y.email) === LM.normEmail(t.email)); return LM.areaOf(s && s.especialidade); };
     const ref = el.dataset.ref || '';
-    const pickSess = ref || ((mine.find(x => !x.pago && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada' && LM.sessionStatus(x) !== 'cancelada') || mine.find(x => !x.pago) || {}).ref || '');
+    const pickSess = ref || ((mine.find(x => !cov.bySession[x.ref] && LM.sessionStatus(x) !== 'futura' && LM.sessionStatus(x) !== 'justificada' && LM.sessionStatus(x) !== 'cancelada') || mine.find(x => !cov.bySession[x.ref]) || {}).ref || '');
     const profs = atendem();
     const lastProf = el.dataset.prof || (mine.length && mine[0].therapists[0] ? mine[0].therapists[0].email : '');
-    S._pay = { p, prices, mine, areaSess, profs };
-    const tipo = ref ? 'sessao' : p.pagamento === 'pacote' ? 'pacote' : 'sessao';
-    const pacMes = recs.filter(r => r.tipo === 'pacote' && r.referencia === ymNow());
+    S._pay = { p, prices, mine, areaSess, profs, sess, recs, cov };
+    const tipo = ref ? 'sessao' : p.pagamento === 'pacote' || el.dataset.prof ? 'pacote' : 'sessao';
     const seg = (v, l) => `<label><input type="radio" name="tipo" value="${v}" ${tipo === v ? 'checked' : ''} data-change="pay-tipo"><span>${l}</span></label>`;
     modal('Registrar pagamento', `<input type="hidden" name="pid" value="${esc(p.id)}">
       <div class="ptbox"><b>${esc(p.nome)}</b><span>${pagChip(p)}</span></div>
-      <div class="field"><label>O que foi pago</label><div class="seg">${seg('sessao', 'Sessão')}${seg('pacote', 'Pacote do mês')}${seg('outro', 'Outro')}</div></div>
-      <div class="field" id="pay-sess"><label>Sessão <span class="req">*</span></label><select name="ref" data-change="pay-ref">${mine.length ? mine.map(x => `<option value="${esc(x.ref)}" ${x.ref === pickSess ? 'selected' : ''}>${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.therapists.map(t => t.nome).join(' + '))} · ${ST_LABEL[LM.sessionStatus(x)]}${x.pago ? ' · já paga' : ''}</option>`).join('') : '<option value="">Nenhuma sessão nos últimos 75 dias</option>'}</select></div>
-      <div class="hidden" id="pay-pac"><div class="grid3"><div class="field"><label>Mês do pacote</label><input type="month" name="mes" value="${ymNow()}"></div>
+      <div class="field"><label>O que foi pago</label><div class="seg">${seg('sessao', 'Sessão')}${seg('pacote', 'Pacote')}${seg('outro', 'Outro')}</div></div>
+      <div class="field" id="pay-sess"><label>Sessão <span class="req">*</span></label><select name="ref" data-change="pay-ref">${mine.length ? mine.map(x => `<option value="${esc(x.ref)}" ${x.ref === pickSess ? 'selected' : ''}>${br(dateOf(x.start))} ${hhmm(x.start)} · ${esc(x.therapists.map(t => t.nome).join(' + '))} · ${ST_LABEL[LM.sessionStatus(x)]}${pagoTxt(x)}</option>`).join('') : '<option value="">Nenhuma sessão nos últimos 120 dias</option>'}</select></div>
+      <div class="hidden" id="pay-pac"><div class="grid2">
         <div class="field"><label>Profissional <span class="req">*</span></label><select name="prof" data-change="pay-area">${profs.map(s1 => `<option value="${esc(s1.email)}" ${LM.normEmail(s1.email) === LM.normEmail(lastProf) ? 'selected' : ''}>${esc(s1.nome)}</option>`).join('')}</select></div>
-        <div class="field"><label>Sessões que cobre <span class="req">*</span></label><input type="number" name="sessoes" min="1" max="31" value="${esc(p.pacote_sessoes || '4')}"></div></div>
-        ${pacMes.length ? `<div class="fine" style="color:var(--amber);margin:-4px 0 10px">Já lançado este mês: ${pacMes.map(r => esc(tipoTxt(r))).join('; ')}.</div>` : ''}
-        <p class="fine" style="margin:-4px 0 10px">Sessão avulsa já paga fica fora do pacote. Ex.: fez 1 avulsa (R$ 80) e fechou o resto do mês: lance pacote de 3 sessões com a diferença.</p></div>
+        <div class="field"><label>Quantas sessões <span class="req">*</span></label><input type="number" name="sessoes" min="1" max="31" value="${esc(p.pacote_sessoes || '4')}" data-input="pay-prev"></div></div>
+        <div class="field"><label>Começa na sessão <span class="req">*</span></label><select name="inicio" data-change="pay-prev"></select></div>
+        <div id="pay-prev" style="margin:-4px 0 12px"></div>
+        <p class="fine" style="margin:-4px 0 10px">Sessão avulsa já paga fica fora. Ex.: fez a avulsa do dia 11 (R$ 80) e fechou pacote: comece na sessão do dia 18, com 3 sessões e a diferença. Falta justificada não gasta sessão do pacote.</p></div>
       <div class="field hidden" id="pay-desc"><label>Descrição</label><input name="descricao" placeholder="Ex.: avaliação, taxa de material" maxlength="200"></div>
       <div class="field"><label>Situação</label><div class="seg"><label><input type="radio" name="status" value="pago" checked data-change="pay-st"><span>Já foi pago</span></label><label><input type="radio" name="status" value="aberto" data-change="pay-st"><span>A pagar (só cobrança)</span></label></div></div>
       <div class="grid3"><div class="field"><label>Valor <span class="req">*</span></label><input name="valor" inputmode="decimal" placeholder="0,00" autocomplete="off"></div>
@@ -733,8 +771,25 @@
     if (S._payStatusOnly) { S._payStatusOnly = false; return; }
     let v = '';
     if (t === 'sessao') { const x = S._pay.mine.find(y => y.ref === f.ref.value); v = x ? LM.priceFor(S._pay.prices, S._pay.areaSess(x), 'sessao') : ''; }
-    else if (t === 'pacote') { const s1 = S._pay.profs.find(x => x.email === f.prof.value); v = LM.priceFor(S._pay.prices, LM.areaOf(s1 && s1.especialidade), 'pacote'); }
+    else if (t === 'pacote') { const s1 = S._pay.profs.find(x => x.email === f.prof.value); v = LM.priceFor(S._pay.prices, LM.areaOf(s1 && s1.especialidade), 'pacote'); payInicio(f); }
     f.valor.value = v === '' ? '' : String(v).replace('.', ',');
+  }
+  /* Sessões com o profissional escolhido que ainda não têm pagamento: o pacote começa numa delas. */
+  function payInicio(f) {
+    const P = S._pay, em = LM.normEmail(f.prof.value);
+    const opts = P.sess.filter(x => x.therapists.some(t => LM.normEmail(t.email) === em) && !P.cov.bySession[x.ref] && !['justificada', 'cancelada'].includes(LM.sessionStatus(x)));
+    f.inicio.innerHTML = opts.length ? opts.map(x => `<option value="${dateOf(x.start)}">${br(dateOf(x.start))} ${hhmm(x.start)} · ${ST_LABEL[LM.sessionStatus(x)]}</option>`).join('')
+      : `<option value="${LM.today()}">Nenhuma sessão sem pagamento: começa na próxima que for marcada</option>`;
+    payPrev();
+  }
+  function payPrev() {
+    const f = document.querySelector('form[data-submit="pay"]'), el = document.getElementById('pay-prev'); if (!f || !el || !S._pay) return;
+    const P = S._pay, s1 = P.profs.find(x => x.email === f.prof.value), n = Number(f.sessoes.value) || 0;
+    if (!s1 || !n || !f.inicio.value) { el.innerHTML = ''; return; }
+    const fake = { id: '_novo', tipo: 'pacote', paciente_id: P.p.id, prof_email: s1.email, sessoes: String(n), inicio: f.inicio.value, referencia: f.inicio.value.slice(0, 7), lancado_em: 'z', status: 'pago' };
+    const pk = LM.coverage(P.sess, P.recs.concat([fake]), P.p).packs.find(x => x.rec.id === '_novo');
+    const ds = pk.sessoes.map(x => br(dateOf(x.start)).slice(0, 5));
+    el.innerHTML = `<div class="note info" style="margin:0">Cobre ${ds.length ? ds.join(', ') : 'nenhuma sessão marcada ainda'}${pk.fim ? `. Período: <b>${br(pk.inicio).slice(0, 5)} a ${br(pk.fim).slice(0, 5)}</b>` : ''}.${pk.faltam > 0 ? ` Faltam marcar ${pk.faltam} sessão${pk.faltam > 1 ? 'ões' : ''} pra completar.` : ''}</div>`;
   }
   async function submitPay(f) {
     const d = Object.fromEntries(new FormData(f)), P = S._pay;
@@ -745,7 +800,7 @@
     if (d.status === 'pago' && !d.data) return err('Informe a data do pagamento.');
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
-      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : d.tipo === 'pacote' ? d.mes : '', area: x ? P.areaSess(x) : pf ? LM.areaOf(pf.especialidade) : 'outros',
+      await LM.addReceipt(S.G, cfg, { paciente_id: P.p.id, paciente_nome: P.p.nome, tipo: d.tipo, referencia: d.tipo === 'sessao' ? d.ref : '', inicio: d.inicio, area: x ? P.areaSess(x) : pf ? LM.areaOf(pf.especialidade) : 'outros',
         prof_email: pf ? pf.email : '', prof_nome: pf ? pf.nome : '', sessoes: d.sessoes,
         descricao: x ? br(dateOf(x.start)) + ' ' + hhmm(x.start) : d.descricao, valor: d.valor, forma: d.forma, data: d.data, obs: d.obs, status: d.status, vencimento: d.vencimento }, S.user.email, S.role.staff);
     } catch (e) { btn.disabled = false; return err(e.message); }
@@ -792,9 +847,9 @@
       el.innerHTML = `<div class="card">${r.pendentes.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>O quê</th><th style="text-align:right">Valor de tabela</th><th></th></tr></thead><tbody>${r.pendentes.map((x, i) => x.tipo === 'cobranca' ? `<tr>
           <td><div class="n">${esc(x.patientName)}</div></td><td><span class="chip amber">A pagar</span> ${esc(tipoTxt(x.rec))} · vence ${br(x.vencimento)}</td>
           <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right;white-space:nowrap"><button class="btn small primary" data-act="fin-ok" data-i="${i}">Pago</button><button class="btn small ghost" data-act="fin-del" data-i="${i}">Excluir</button></td></tr>` : `<tr>
-          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Pacote de ' + ymLabel(x.ref) + ' com ' + esc(x.prof_nome || '') + ' (sem lançamento)' : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)} (sem lançamento)${x.status === 'falta_dia' ? ' <span class="chip st-falta">falta não justificada</span>' : ''}`}</td>
+          <td><div class="n">${esc(x.patientName)}</div></td><td>${x.tipo === 'pacote' ? 'Sem pacote com ' + esc(x.prof_nome || '') + ': ' + x.datas.map(d => br(dateOf(d)).slice(0, 5)).join(', ') : `Sessão de ${br(dateOf(x.start))} ${hhmm(x.start)} (sem lançamento)${x.status === 'falta_dia' ? ' <span class="chip st-falta">falta não justificada</span>' : ''}`}</td>
           <td style="text-align:right">${brl(x.valor)}</td><td style="text-align:right"><button class="btn small" data-act="pay-open" data-p="${esc(x.patientId)}" ${x.tipo === 'sessao' ? `data-ref="${esc(x.ref)}"` : `data-prof="${esc(x.prof_email || '')}"`}>Lançar</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nada em aberto neste mês.</div>'}</div>
-        <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e pacote do mês sem lançamento (um por profissional). Plano de saúde fica de fora por enquanto.</p>`;
+        <p class="fine" style="margin-top:10px">Cobranças lançadas e ainda não pagas, sessão particular que já aconteceu (ou falta no dia) sem nenhum lançamento, e sessão de paciente de pacote que não entrou em nenhum pacote. Plano de saúde fica de fora por enquanto.</p>`;
     } else if (S.finTab === 'repasses') {
       el.innerHTML = r.profs.length ? r.profs.map((b, i) => `<div class="card pad" style="margin-bottom:12px"><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
           <div style="flex:1;min-width:200px"><b>${esc(b.nome)}</b><div class="fine">${esc(LM.AREA_NOMES[b.area])} · ${brl(b.unit)} por sessão</div></div>
@@ -1524,6 +1579,8 @@
     'add-prof': () => addProfRow(),
     'rm-prof': el => el.closest('.prof-row').remove(),
     appt: el => apptDetail(Number(el.dataset.i)),
+    'ag-mode': el => { S.agMode = el.dataset.m; return viewAgenda(); },
+    'ag-dia': el => { S.agMode = 'dia'; S.date = el.dataset.d; return viewAgenda(); },
     falta: el => marcaFalta(Number(el.dataset.i), el.dataset.t),
     'do-cancel': async el => {
       const a = S.items[Number(el.dataset.i)];
@@ -1649,7 +1706,10 @@
       const p = S.patients.find(x => x.id === el.value), box = document.getElementById('patinfo');
       if (!p || !box) return;
       box.innerHTML = pagChip(p) + (p.nascimento ? ` <span class="fine">${age(p.nascimento)}</span>` : '');
-      if (p.pagamento === 'pacote') LM.packageUsage(S.G, cfg, p).then(u => { if (document.getElementById('patinfo') === box) box.insertAdjacentHTML('beforeend', ` <span class="chip ${u.left <= 0 ? 'red' : u.left <= 2 ? 'amber' : 'gray'}">${Math.max(0, u.left)} de ${u.total} restantes</span>`); }).catch(() => {});
+      if (p.pagamento === 'pacote') LM.packageUsage(S.G, cfg, p).then(u => {
+        const k = u.packs[u.packs.length - 1]; if (document.getElementById('patinfo') !== box) return;
+        box.insertAdjacentHTML('beforeend', k ? ` <span class="chip ${k.faltam <= 0 ? 'amber' : 'gray'}">${k.faltam > 0 ? 'pacote: faltam marcar ' + k.faltam : 'pacote completo: lance o próximo'}</span>` : ' <span class="chip amber">sem pacote lançado</span>');
+      }).catch(() => {});
     },
     pag: el => {
       document.getElementById('pag-plano').classList.toggle('hidden', el.value !== 'plano');
@@ -1660,10 +1720,11 @@
     'conf-h': el => { S.confHours = Number(el.value); viewConfirmacoes(); },
     'anam-area': el => { const q = document.getElementById('areaq'); if (q) q.textContent = el.value ? window.LMDocs.AREAS[el.value][1] : ''; },
     perfil: () => syncPerfil(),
-    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(), 'pay-st': () => { S._payStatusOnly = true; payTipo(); },
+    'pay-tipo': () => payTipo(), 'pay-ref': () => payTipo(), 'pay-area': () => payTipo(), 'pay-prev': () => payPrev(), 'pay-st': () => { S._payStatusOnly = true; payTipo(); },
     'fin-nf': el => { S.finSemNF = el.checked; paintFin(); }
   };
   const INPUTS = {
+    'pay-prev': () => payPrev(),
     pfilter: el => {
       const q = el.value.trim().toLowerCase(), sel = document.getElementById('patsel');
       let vis = [];
