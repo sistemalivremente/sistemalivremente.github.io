@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.4';
+var VERSAO = '1.5';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -77,6 +77,7 @@ function doGet(e) {
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
   if (q.a === 'info') return json_(infoSessao_(q.t));
   if (q.a === 'anam_info') return json_(infoAnam_(q.t));
+  if (q.a === 'evo_info') { try { return json_(infoEvo_(q.c)); } catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente abrir o link de novo em instantes.' }); } }
   if (q.a === 'resp') return json_(responder(q.t, q.r, q.obs));
   if (q.t) return paginaSessao_(q.t, q.r);
   return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
@@ -168,11 +169,83 @@ var ANAM_DIAS = 15;
 function doPost(e) {
   var corpo = {};
   try { corpo = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente enviar de novo.' }); }
+  if (corpo.a === 'evo') {
+    try { return json_(salvarEvo_(corpo.c, corpo.dados || {})); }
+    catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não foi salvo', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo em instantes.' }); }
+  }
   if (corpo.a === 'anam') {
     try { return json_(salvarAnam_(corpo.t, corpo.dados)); }
     catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente enviar de novo em instantes. Se continuar, fale com a clínica.' }); }
   }
   return json_({ ok: false, titulo: 'Ação inválida', msg: '' });
+}
+
+/* ---------- Evolução por link (profissional sem e-mail) ----------
+   A equipe gera um código aleatório e grava na sessão, na agenda do profissional (só a equipe escreve ali).
+   O link vale 7 dias e serve só pra aquela sessão. Depois de salvo, não serve pra mais nada. */
+var EVO_CAB = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
+  'presenca', 'intervencao', 'como_chegou', 'como_saiu', 'evolucao', 'autor_email', 'autor_nome', 'criado_em'];
+function evoAlvo_(c) {
+  c = String(c || '');
+  if (!/^[A-Za-z0-9]{12,40}$/.test(c)) return { ok: false, titulo: 'Link inválido', msg: 'Confira se o link chegou inteiro ou peça um novo à clínica.' };
+  var eq = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Equipe').getDataRange().getDisplayValues(), cab = eq[0] || [];
+  for (var i = 1; i < eq.length; i++) {
+    var o = {}; cab.forEach(function (k, j) { o[k] = eq[i][j]; });
+    if (!o.calendario_id || !o.evolucao_id) continue;
+    var r = Calendar.Events.list(o.calendario_id, { privateExtendedProperty: 'evoCode=' + c, singleEvents: true, maxResults: 3, showDeleted: false });
+    var ev = (r.items || []).filter(function (x) { return x.status !== 'cancelled'; })[0];
+    if (!ev) continue;
+    var p = priv_(ev), exp = Date.parse(p.evoCodeExp || '');
+    if (isNaN(exp) || Date.now() > exp) return { ok: false, titulo: 'Link vencido', msg: 'Esse link valia 7 dias. Peça um novo à clínica.' };
+    return { ok: true, ev: ev, p: p, pessoa: o };
+  }
+  return { ok: false, titulo: 'Link não encontrado', msg: 'Ele pode ter sido trocado por um novo ou a sessão foi desmarcada. Peça um link novo à clínica.' };
+}
+function evoAba_(pessoa) { return SpreadsheetApp.openById(pessoa.evolucao_id).getSheetByName('Evolucoes'); }
+function evoFeita_(aba, apptId) {
+  var v = aba.getDataRange().getDisplayValues(), h = v[0] || [];
+  for (var i = 1; i < v.length; i++) if (v[i][h.indexOf('tipo')] === 'registro' && v[i][h.indexOf('appt_id')] === apptId) return { quando: v[i][h.indexOf('criado_em')], id: v[i][h.indexOf('id')] };
+  return null;
+}
+function evoSessao_(al) {
+  var ini = Date.parse(al.ev.start.dateTime), fim = Date.parse(al.ev.end.dateTime);
+  return { paciente: al.p.patientName || '', nascimento: al.p.nascimento || '', data: dataLocal_(ini),
+    inicio: Utilities.formatDate(new Date(ini), FUSO, 'HH:mm'), fim: Utilities.formatDate(new Date(fim), FUSO, 'HH:mm'), sala: al.ev.location || '', profissional: al.pessoa.nome || '' };
+}
+function infoEvo_(c) {
+  var al = evoAlvo_(c);
+  if (!al.ok) return al;
+  var s = evoSessao_(al), ja = evoFeita_(evoAba_(al.pessoa), al.p.apptId || '');
+  if (Date.parse(al.ev.start.dateTime) > Date.now() + 15 * 60000) return { ok: false, titulo: 'A sessão ainda não aconteceu', msg: 'A evolução abre a partir do horário da sessão (' + s.inicio + ' do dia ' + s.data.split('-').reverse().join('/') + ').' };
+  return { ok: true, sessao: s, feita: !!ja, quando: ja ? ja.quando : '' };
+}
+function salvarEvo_(c, d) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, titulo: 'Sistema ocupado', msg: 'Nada foi perdido. Toque em Enviar de novo em alguns segundos.' };
+  try {
+    var al = evoAlvo_(c);
+    if (!al.ok) return al;
+    var t = function (v) { return String(v == null ? '' : v).trim().slice(0, 5000); };
+    var faltou = d.presenca === 'faltou';
+    if (!faltou && (!t(d.intervencao) || !t(d.como_chegou) || !t(d.como_saiu))) return { ok: false, titulo: 'Falta preencher', msg: 'Preencha a intervenção e como a criança chegou e saiu.' };
+    var aba = evoAba_(al.pessoa), apptId = al.p.apptId || '';
+    var ja = evoFeita_(aba, apptId);
+    if (ja) return { ok: true, ja: true, id: ja.id, quando: ja.quando };
+    var s = evoSessao_(al), agora = new Date().toISOString(), id = Utilities.getUuid();
+    var rec = { id: id, tipo: 'registro', referente_a: '', appt_id: apptId, data_atendimento: s.data, inicio: s.inicio, fim: s.fim, sala: s.sala,
+      paciente_id: al.p.patientId || '', paciente_nome: s.paciente, nascimento: s.nascimento, presenca: faltou ? 'faltou' : 'compareceu',
+      intervencao: faltou ? '' : t(d.intervencao), como_chegou: faltou ? '' : t(d.como_chegou), como_saiu: faltou ? '' : t(d.como_saiu),
+      evolucao: t(d.evolucao), autor_email: String(al.pessoa.email || '').toLowerCase(), autor_nome: (al.pessoa.nome || '') + ' (pelo link)', criado_em: agora };
+    var cab = aba.getDataRange().getDisplayValues()[0] || EVO_CAB;
+    var linha = cab.map(function (k) { return rec[k] == null ? '' : rec[k]; });
+    var n = aba.getLastRow() + 1;
+    aba.getRange(n, 1, 1, linha.length).setNumberFormat('@').setValues([linha]);
+    SpreadsheetApp.flush();
+    if (!evoFeita_(aba, apptId)) return { ok: false, titulo: 'Não foi salvo', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo.' };
+    try { Calendar.Events.patch({ extendedProperties: { private: { evoCodeUsado: agora } } }, al.pessoa.calendario_id, al.ev.id); } catch (e) { /* segue */ }
+    try { CacheService.getScriptCache().remove('evoSync'); evolucoes_(); } catch (e) { /* o gatilho pinta depois */ }
+    return { ok: true, id: id, quando: agora };
+  } finally { lock.releaseLock(); }
 }
 
 function pacientesAba_() { return SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes'); }

@@ -126,6 +126,20 @@
   const compsHtml = comps => (comps || []).map(c => `<div class="cp"><b>Complemento de ${br(c.criado_em.slice(0, 10))}:</b> ${nl(c.evolucao)}</div>`).join('');
 
   function evolutionDoc(e, comps, prof, clinic) {
+    if (!e) {   // ficha em branco, pra imprimir e preencher à mão
+      const ln = n => Array.from({ length: n }, () => '<div class="blank"></div>').join('');
+      const ops = ['Bem', 'Tranquila', 'Agitada', 'Chorosa', 'Sonolenta', 'Resistente', 'Outro: ............'].map(x => '( ) ' + esc(x)).join('&nbsp;&nbsp; ');
+      const fld = w => `<div class="blank" style="width:${w}pt"></div>`;
+      return {
+        title: 'Registro de evolução', file: 'Ficha_Evolucao_em_branco', blank: true,
+        body: patientBox([['Paciente', fld(150), true], ['Nascimento / idade', fld(100), true], ['Data da sessão', '..../..../........', true], ['Horário', '......:...... às ......:......', true], ['Sala', fld(90), true], ['Profissional', fld(140), true]]) +
+          `<h2>Atendimento</h2><div class="qa"><span class="q">Presença:</span> ( ) Compareceu&nbsp;&nbsp; ( ) Faltou</div>` +
+          `<div class="qa"><div class="q">Intervenção e recursos utilizados</div>${ln(5)}</div>` +
+          `<div class="qa"><span class="q">Como a criança chegou:</span> ${ops}</div><div class="qa"><span class="q">Como a criança saiu:</span> ${ops}</div>` +
+          `<div class="qa"><div class="q">Evolução e observações</div>${ln(9)}</div>`,
+        prof: null, clinic
+      };
+    }
     return {
       title: 'Registro de evolução', file: `Evolucao_${slug(e.paciente_nome)}_${e.data_atendimento}`,
       body: patientBox([['Paciente', e.paciente_nome], ['Nascimento', e.nascimento ? `${br(e.nascimento)} (${age(e.nascimento, e.data_atendimento)})` : ''], ['Sessão', `${br(e.data_atendimento)}, ${e.inicio} às ${e.fim}`], ['Sala', e.sala], ['Presença', e.presenca === 'faltou' ? 'Faltou' : 'Compareceu'], ['Profissional', prof.nome]]) +

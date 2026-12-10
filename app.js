@@ -617,12 +617,27 @@
     const link = location.origin + location.pathname + '?evo=' + encodeURIComponent(p.apptId);
     const quem = LM.patientLabel ? LM.patientLabel(p.patientName) : p.patientName;
     const txt = `Oi, ${t.nome.split(' ')[0]}! Ficou pendente a evolução da sessão de ${br(dateOf(p.start))} às ${hhmm(p.start)} (${quem}). Dá pra registrar por este link, entrando com a sua conta Google: ${link}`;
-    const wa = st.telefone ? LM.waLink(st.telefone, txt) : null;
+    S._cobrar = { p, t, st, quem };
     S._cobrarTxt = txt;
-    modal('Avisar ' + esc(t.nome.split(' ')[0]), `<p class="fine" style="margin-top:0">O link abre o sistema direto na evolução dessa sessão. O profissional entra com a conta Google dele.</p>
-      <div class="recado" style="margin:0 0 12px">${esc(txt)}</div>
-      ${wa ? '' : '<div class="note warn">Sem WhatsApp cadastrado. Coloque o número em Equipe, no cadastro do profissional.</div>'}`,
-      `<button type="button" class="btn" data-act="cobrar-copy">Copiar mensagem</button>${wa ? `<a class="btn primary" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
+    modal('Avisar ' + esc(t.nome.split(' ')[0]), `<p class="fine" id="cobrar-intro" style="margin-top:0">O link abre o sistema direto na evolução dessa sessão. O profissional entra com a conta Google dele.</p>
+      <div class="recado" id="cobrar-txt" style="margin:0 0 12px">${esc(txt)}</div>
+      <div class="note info" id="cobrar-sem">Não consegue entrar com o e-mail? <button type="button" class="btn small" data-act="cobrar-link" style="margin-left:6px">Gerar link sem login</button><div class="fine" style="margin-top:6px">Abre direto no celular, sem conta. Serve só pra esta sessão, vale 7 dias e para de funcionar depois de salvo.</div></div>
+      ${st.telefone ? '' : '<div class="note warn">Sem WhatsApp cadastrado. Coloque o número em Equipe, no cadastro do profissional.</div>'}`,
+      `<button type="button" class="btn" data-act="cobrar-copy">Copiar mensagem</button>${st.telefone ? `<a class="btn primary" id="cobrar-wa" href="${esc(LM.waLink(st.telefone, txt))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}<span class="sp"></span><button class="btn" data-act="close">Fechar</button>`);
+  }
+  async function cobrarLink(btn) {
+    const { p, t, st, quem } = S._cobrar || {}; if (!p) return;
+    btn.disabled = true; btn.textContent = 'Gerando...';
+    let r;
+    try { r = await LM.evoLink(S.G, t.calId, p.eventId); }
+    catch (e) { btn.disabled = false; btn.textContent = 'Gerar link sem login'; return toast('Não consegui gerar o link: ' + e.message, true); }
+    const url = location.origin + location.pathname.replace(/[^/]*$/, '') + 'e.html?c=' + r.code;
+    const txt = `Oi, ${t.nome.split(' ')[0]}! Segue o link pra registrar a evolução da sessão de ${br(dateOf(p.start))} às ${hhmm(p.start)} (${quem}). Abre direto no celular, não precisa de senha. Vale até ${br(r.exp.slice(0, 10))}: ${url}`;
+    S._cobrarTxt = txt;
+    document.getElementById('cobrar-txt').textContent = txt;
+    document.getElementById('cobrar-intro').textContent = 'O link abre a evolução desta sessão direto no celular, sem login. Quando for salva, ela aparece aqui e dá pra imprimir.';
+    document.getElementById('cobrar-sem').outerHTML = '<div class="note ok">Link sem login gerado. Mande pelo WhatsApp. Se gerar outro, este para de valer.</div>';
+    const wa = document.getElementById('cobrar-wa'); if (wa) wa.href = LM.waLink(st.telefone, txt);
   }
 
   /* ---------- trocar profissional da sessão ---------- */
@@ -1339,7 +1354,7 @@
           ${own ? `<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end"><button class="btn primary small" data-act="evo-new" data-i="${i}">Registrar</button><button class="btn small" data-act="evo-faltou" data-i="${i}">Paciente faltou</button></div>` : `<div style="text-align:right"><button class="btn small" data-act="evo-cobrar" data-i="${i}">Avisar ${esc(t.nome.split(' ')[0])}</button><div class="fine" style="margin-top:4px">Só ${esc(t.nome.split(' ')[0])} registra (é prontuário)</div></div>`}</div>`;
       }).join('')}</div>` : '<div class="card empty">Nenhuma evolução pendente nos últimos 60 dias.</div>'}
       <div class="sec-title">Registradas</div>
-      <div class="toolbar"><input type="search" placeholder="Buscar paciente" data-input="evsearch"><span class="sp"></span>${regs.length ? '<button class="btn" data-act="evo-export">Exportar relatório</button>' : ''}</div>
+      <div class="toolbar"><input type="search" placeholder="Buscar paciente" data-input="evsearch"><span class="sp"></span><span class="fine">Ficha em branco:</span><button class="btn small" data-act="evo-blank" data-f="pdf">PDF</button><button class="btn small" data-act="evo-blank" data-f="word">Word</button>${regs.length ? '<button class="btn" data-act="evo-export">Exportar relatório</button>' : ''}</div>
       <div class="card" id="evlist">${evoTable(regs, comps, '')}</div>`;
     if (S.evoLink && own) {
       const i = r.pending.findIndex(p => p.apptId === S.evoLink);
@@ -1452,7 +1467,8 @@
     const clinic = await loadClinic();
     const D = window.LMDocs, t = S.evo ? S.evo.t : myEvo();
     let doc;
-    if (kind === 'evo') {
+    if (kind === 'evo-blank') doc = D.evolutionDoc(null, [], null, clinic);
+    else if (kind === 'evo') {
       const e = S.evo.list.find(x => x.id === arg);
       doc = D.evolutionDoc(e, S.evo.list.filter(c => c.tipo === 'complemento' && c.referente_a === e.id), profOf(t), clinic);
     } else if (kind === 'report') {
@@ -1644,6 +1660,7 @@
     'pay-open': el => payOpen(el),
     'ther-swap': el => therSwap(Number(el.dataset.i)),
     'evo-cobrar': el => evoCobrar(Number(el.dataset.i)),
+    'cobrar-link': el => cobrarLink(el),
     'cobrar-copy': () => { (navigator.clipboard ? navigator.clipboard.writeText(S._cobrarTxt) : Promise.reject()).then(() => toast('Mensagem copiada.')).catch(() => prompt('Copie a mensagem:', S._cobrarTxt)); },
     'hist-open': el => histOpen(el.dataset.p),
     'hist-view': el => histView(el.dataset.p),
@@ -1728,6 +1745,7 @@
     'doc-evo': el => makeDoc('evo', el.dataset.f, el.dataset.id),
     'doc-anam': el => makeDoc('anam', el.dataset.f, el.dataset.id),
     'anam-blank': el => makeDoc('anam', el.dataset.f, null),
+    'evo-blank': el => makeDoc('evo-blank', el.dataset.f, null),
     'anam-new': el => anamForm(el.dataset.p),
     'anam-view': el => anamView(el.dataset.id),
     'clinic-edit': () => clinicForm(),

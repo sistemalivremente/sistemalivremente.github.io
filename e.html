@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Evolução da sessão · Espaço LivreMente</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#172233}
+.top{background:#14284b;color:#fff;padding:18px 20px}.top .in{max-width:680px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.top img{width:46px;height:46px;border-radius:50%;background:#fff}.top b{font:700 18px Georgia,serif;display:block}.top span{color:#b9c6dc;font-size:13px}
+main{max-width:680px;margin:0 auto;padding:18px 14px 60px}.card{background:#fff;border:1px solid #e1e7ee;border-radius:14px;padding:20px;margin-bottom:14px}
+h2{font:700 17px Georgia,serif;color:#14284b;margin:0 0 12px}
+.ses{display:grid;gap:4px;color:#3d4a5c;font-size:15px}.ses b{color:#14284b;font-size:18px}
+.q{margin:0 0 16px}.q>label,.q>.lb{display:block;font-weight:600;font-size:15px;margin-bottom:6px;color:#14284b}.req{color:#b3261e}
+input[type=text],textarea{width:100%;border:1px solid #cdd7e2;border-radius:8px;padding:10px 12px;font:inherit;background:#fff}
+textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px solid #2453a6;outline-offset:0;border-color:#2453a6}
+.ops{display:flex;flex-wrap:wrap;gap:8px}.ops label{display:flex;align-items:center;gap:8px;border:1px solid #cdd7e2;border-radius:999px;padding:8px 14px;font-size:15px;cursor:pointer;background:#fff}
+.ops input{margin:0;width:18px;height:18px;accent-color:#14284b}.ops label:has(input:checked){background:#e8eef8;border-color:#2453a6}
+.det{margin-top:8px}
+.go{width:100%;border:0;border-radius:10px;padding:15px;font-weight:700;font-size:17px;font-family:inherit;color:#fff;background:#1f7a4d;cursor:pointer}.go:disabled{opacity:.6}
+.done b{display:block;font-size:20px;color:#14284b;margin-bottom:6px}.done.ok b{color:#1f7a4d}.done p{margin:0 0 6px;color:#5f6d80}.err{color:#b3261e;font-weight:600}
+.hint{font-size:13px;color:#5f6d80;margin:4px 0 0}.save{font-size:13px;color:#5f6d80;text-align:center;margin-top:10px}
+.hid{display:none}
+</style></head><body>
+<div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente Terapias</b><span>Evolução da sessão</span></div></div></div>
+<main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
+<script src="robo-id.js?v=2.3"></script>
+<script>
+(function () {
+  var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', C = Q.get('c') || '';
+  var BASE = /^[\w-]+$/.test(M) ? 'https://script.google.com/macros/s/' + M + '/exec' : '';
+  var m = document.getElementById('m'), KEY = 'lm-evo-' + C, VALE = 7 * 86400000;
+  var ESTADOS = ['Bem', 'Tranquila', 'Agitada', 'Chorosa', 'Sonolenta', 'Resistente', 'Outro'];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function br(d) { return String(d || '').split('-').reverse().join('/'); }
+  function msg(t, p, ok, extra) { m.innerHTML = '<div class="card"><div class="done ' + (ok ? 'ok' : '') + '"><b>' + esc(t) + '</b><p>' + esc(p) + '</p>' + (extra || '') + '</div></div>'; window.scrollTo(0, 0); }
+  if (!BASE || !/^[A-Za-z0-9]{12,40}$/.test(C)) { msg('Link incompleto', 'Confira se o link chegou inteiro ou peça um novo à clínica.'); return; }
+  /* rascunho no aparelho: se a internet cair, nada se perde */
+  function guarda(f) { try { localStorage.setItem(KEY, JSON.stringify({ em: Date.now(), d: coleta(f) })); } catch (e) { /* */ } }
+  function apaga() { try { localStorage.removeItem(KEY); } catch (e) { /* */ } }
+  function restaura(f) {
+    var x; try { x = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { x = null; }
+    if (!x || !x.em || Date.now() - x.em > VALE) { apaga(); return false; }
+    var d = x.d || {};
+    Object.keys(d).forEach(function (k) {
+      [].forEach.call(f.querySelectorAll('[name="' + k + '"]'), function (el) { if (el.type === 'radio') el.checked = el.value === d[k]; else el.value = d[k] || ''; });
+    });
+    return true;
+  }
+  function coleta(f) {
+    var o = {};
+    [].forEach.call(f.elements, function (el) { if (!el.name) return; if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; } else o[el.name] = el.value; });
+    return o;
+  }
+  function estado(name, lbl) {
+    return '<div class="q"><span class="lb">' + lbl + ' <span class="req">*</span></span><div class="ops">' +
+      ESTADOS.map(function (e) { return '<label><input type="radio" name="' + name + '" value="' + e + '"> ' + e + '</label>'; }).join('') +
+      '</div><input type="text" class="det" name="' + name + '_det" placeholder="Detalhe (opcional)"></div>';
+  }
+  function presenca(f) { var fal = (f.querySelector('input[name=presenca]:checked') || {}).value === 'faltou'; document.getElementById('sess').className = fal ? 'hid' : ''; }
+
+  fetch(BASE + '?a=evo_info&c=' + encodeURIComponent(C), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
+    var s = d.sessao;
+    if (d.feita) { apaga(); msg('Essa evolução já foi registrada', 'Ela foi salva em ' + new Date(d.quando).toLocaleString('pt-BR') + '. Se precisar acrescentar algo, fale com a clínica.', true); return; }
+    m.innerHTML = '<div class="card"><div class="ses"><b>' + esc(s.paciente) + '</b><span>Sessão de ' + br(s.data) + ', ' + esc(s.inicio) + ' às ' + esc(s.fim) + (s.sala ? ' · ' + esc(s.sala) : '') + '</span><span>Profissional: ' + esc(s.profissional) + '</span></div>' +
+      '<p class="hint">O que você escreve fica guardado neste celular até enviar. Se a internet cair, é só abrir o link de novo.</p><div id="rasc"></div></div>' +
+      '<form id="ff" novalidate><div class="card"><div class="q"><span class="lb">Presença</span><div class="ops"><label><input type="radio" name="presenca" value="compareceu" checked> Compareceu</label><label><input type="radio" name="presenca" value="faltou"> Faltou</label></div></div>' +
+      '<div id="sess"><div class="q"><label for="f_int">Intervenção e recursos usados <span class="req">*</span></label><textarea id="f_int" name="intervencao" placeholder="Ex.: jogo simbólico com fantoches, treino de turnos de fala."></textarea></div>' +
+      estado('como_chegou', 'Como a criança chegou') + estado('como_saiu', 'Como a criança saiu') + '</div>' +
+      '<div class="q"><label for="f_evo">Evolução e observações</label><textarea id="f_evo" name="evolucao" placeholder="Respostas da criança, avanços, dificuldades, orientações aos pais..."></textarea></div></div>' +
+      '<div class="card"><button type="submit" class="go" id="go">Salvar evolução</button><div id="res"></div><p class="save">Depois de salvar, não dá pra mudar pelo link. Se precisar corrigir, fale com a clínica.</p></div></form>';
+    var f = document.getElementById('ff');
+    if (restaura(f)) document.getElementById('rasc').innerHTML = '<p class="hint"><b>Continuamos de onde você parou.</b></p>';
+    presenca(f);
+    f.addEventListener('input', function () { guarda(f); document.getElementById('res').innerHTML = ''; });
+    f.addEventListener('change', function () { guarda(f); presenca(f); });
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var d0 = coleta(f), res = document.getElementById('res'), g = document.getElementById('go');
+      var join = function (a, b) { return a ? a + (b && b.trim() ? ': ' + b.trim() : '') : ''; };
+      var dados = { presenca: d0.presenca, intervencao: d0.intervencao, como_chegou: join(d0.como_chegou, d0.como_chegou_det), como_saiu: join(d0.como_saiu, d0.como_saiu_det), evolucao: d0.evolucao };
+      if (dados.presenca !== 'faltou') {
+        var falta = !String(dados.intervencao || '').trim() ? 'a intervenção usada' : !dados.como_chegou ? 'como a criança chegou' : !dados.como_saiu ? 'como a criança saiu' : '';
+        if (falta) { res.innerHTML = '<p class="err">Falta preencher ' + falta + '.</p>'; return; }
+      } else if (!confirm('Confirmar que a criança faltou nesta sessão?')) return;
+      g.disabled = true; g.textContent = 'Salvando...'; res.innerHTML = '';
+      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'evo', c: C, dados: dados }) })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (r.ok) {
+            apaga();
+            msg(r.ja ? 'Essa evolução já estava salva' : 'Evolução salva', 'Salva em ' + new Date(r.quando).toLocaleString('pt-BR') + '. A clínica já consegue ver e imprimir. Pode fechar esta página.', true,
+              '<p class="hint">Comprovante: ' + esc(String(r.id || '').slice(0, 8).toUpperCase()) + '</p>');
+            return;
+          }
+          if (/vencido|não encontrado|inválido|ainda não/i.test(r.titulo || '')) { msg(r.titulo, r.msg); return; }
+          g.disabled = false; g.textContent = 'Salvar evolução'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não foi salvo. Tente de novo.') + '</p>';
+        }).catch(function () { g.disabled = false; g.textContent = 'Salvar evolução'; res.innerHTML = '<p class="err">Não foi salvo: a internet falhou. O que você escreveu continua aqui. Toque em Salvar de novo.</p>'; });
+    });
+  }).catch(function () { msg('Não consegui abrir agora', 'Confira a internet e abra o link de novo. Se continuar, fale com a clínica.'); });
+})();
+</script></body></html>

@@ -1410,6 +1410,16 @@
     /* falta marcada: tira a pendência de evolução do profissional */
     for (const t of appt.therapists || []) if (t.calId) { try { await G.patchEvent(t.calId, appt.eventId, { extendedProperties: { private: { semEvo: tipo ? '1' : '' } } }); } catch (e) { /* segue */ } }
   }
+  /* Link de evolução sem login (profissional sem acesso ao e-mail). Código aleatório gravado na sessão,
+     na agenda do profissional: só a equipe escreve ali, então só a equipe gera link. Vale 7 dias. */
+  async function evoLink(G, therCalId, eventId) {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', b = new Uint8Array(16);
+    (globalThis.crypto || require('crypto').webcrypto).getRandomValues(b);
+    const code = Array.from(b, x => abc[x % abc.length]).join('');
+    const exp = new Date(Date.now() + 7 * 86400000).toISOString();
+    await G.patchEvent(therCalId, eventId, { extendedProperties: { private: { evoCode: code, evoCodeExp: exp } } });
+    return { code, exp };
+  }
   /* Evolução feita (ok) ou paciente faltou: pinta a sessão na agenda. O robô também faz isso a cada 10 min. */
   async function markEvo(G, cfg, roomKey, eventId, valor) {
     if (!cfg.ROOMS[roomKey] || !eventId) return false;
@@ -1523,7 +1533,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, STATUS, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
