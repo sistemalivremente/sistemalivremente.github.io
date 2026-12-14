@@ -19,7 +19,7 @@
 
   const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
-    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida'];
+    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
   const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone', 'repasse'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
@@ -457,6 +457,69 @@
     return { failed };
   }
 
+  /* Troca o e-mail de quem já está na equipe, sem perder nada: mesma agenda, mesma planilha de evoluções.
+     Passa os acessos pro e-mail novo, tira do antigo e atualiza as sessões e os lançamentos que guardam o e-mail. */
+  async function changeStaffEmail(G, cfg, oldEmail, newEmail, who, say) {
+    say = say || (() => {});
+    const staff = await listStaff(G, cfg);
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem trocar e-mail.');
+    if (cfg.ANAM_ID === undefined || cfg.REC_ID === undefined) { const ci = await getClinicInfo(G, cfg); cfg.ANAM_ID = ci.anamId || ''; cfg.REC_ID = ci.recId || ''; cfg.FIN_ID = ci.finId || ''; }
+    const de = normEmail(oldEmail), para = String(newEmail || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(para)) throw new Error('E-mail novo inválido.');
+    if (de === para) throw new Error('O e-mail novo é igual ao atual.');
+    if (isOwner(cfg, de) || isOwner(cfg, para)) throw new Error('A conta da clínica não pode ser usada aqui.');
+    if (de === normEmail(who)) throw new Error('Você não pode trocar o seu próprio e-mail. Peça a outro administrador.');
+    const p = staff.find(x => normEmail(x.email) === de);
+    if (!p) throw new Error('Pessoa não encontrada.');
+    if (staff.some(x => normEmail(x.email) === para)) throw new Error('Esse e-mail já está na equipe.');
+    const novo = Object.assign({}, p, { email: para });
+    const staff2 = staff.map(x => x === p ? novo : x);
+    let failed = [];
+    say('Liberando os acessos pro e-mail novo');
+    failed = failed.concat(await applyGrants(G, cfg, para, grantsFor(novo, staff2, cfg)));
+    say('Gravando o e-mail novo na equipe');
+    await G.updateValues(cfg.SHEET_ID, `Equipe!A${p._row}:${EQP_COL}${p._row}`, [staffRow(novo)]);
+    if (p.atende && p.calId) {
+      say('Atualizando o diretório');
+      await ensureDirectory(G, cfg, novo);
+      try { const h = await sha256Hex(de); for (const f of (await G.searchEvents(cfg.DIRECTORY, h)).filter(x => x.summary === h)) await G.deleteEvent(cfg.DIRECTORY, f.id); } catch (e) { /* segue */ }
+      say('Atualizando as sessões dela');
+      /* as sessões dela estão na agenda dela (cópias) e na da sala (onde fica quem atende) */
+      const ini = toISO(addDays(today(), -400), '00:00'), fim = toISO(addDays(today(), 400), '00:00');
+      const meus = new Set((await G.listEvents(p.calId, ini, fim, { privateExtendedProperty: 'lm=1' })).filter(e => e.status !== 'cancelled').map(e => e.id));
+      for (const r of ROOMS) {
+        if (!meus.size) break;
+        const evs = await G.listEvents(cfg.ROOMS[r.key], ini, fim, { privateExtendedProperty: 'lm=1' });
+        for (const e of evs) {
+          if (e.status === 'cancelled' || !meus.has(e.id)) continue;
+          const pr = propsOf(e), fix = {};
+          if (pr.ther) {
+            let arr; try { arr = JSON.parse(pr.ther); } catch (x) { arr = null; }
+            if (arr && arr.some(t => normEmail(t.e) === de)) fix.ther = JSON.stringify(arr.map(t => normEmail(t.e) === de ? Object.assign({}, t, { e: para }) : t));
+          }
+          if (normEmail(pr.therapistEmail || '') === de) fix.therapistEmail = para;
+          if (!Object.keys(fix).length) continue;
+          try { await G.patchEvent(cfg.ROOMS[r.key], e.id, { extendedProperties: { private: fix } }); }
+          catch (x) { failed.push({ email: para, grant: { kind: 'cal', id: cfg.ROOMS[r.key], label: 'sessão de ' + String((e.start || {}).dateTime || '').slice(0, 10) }, error: x.message }); }
+        }
+      }
+    }
+    /* lançamentos que guardam o e-mail do profissional (pacotes e repasses pagos) */
+    const trocaCol = async (id, tab, headers) => {
+      if (!id) return;
+      const rows = await G.getValues(id, `${tab}!A1:${col(headers.length)}`).catch(() => []);
+      const ci = (rows[0] || []).indexOf('prof_email'); if (ci < 0) return;
+      for (let i = 1; i < rows.length; i++) if (normEmail(rows[i][ci] || '') === de) await G.updateValues(id, `${tab}!${col(ci + 1)}${i + 1}`, [[para]]);
+    };
+    say('Atualizando os lançamentos');
+    try { await trocaCol(cfg.REC_ID, 'Recebimentos', REC_HEADERS); } catch (e) { failed.push({ email: para, grant: { kind: 'sheet', id: cfg.REC_ID, label: 'recebimentos' }, error: e.message }); }
+    try { await trocaCol(cfg.FIN_ID, 'Pagos', PAGO_HEADERS); } catch (e) { failed.push({ email: para, grant: { kind: 'sheet', id: cfg.FIN_ID, label: 'repasses pagos' }, error: e.message }); }
+    say('Tirando o acesso do e-mail antigo');
+    failed = failed.concat(await revokeDiff(G, cfg, de, grantsFor(p, staff, cfg), []));
+    if (p.perfil === 'admin') { try { await protectEquipe(G, cfg, staff2); } catch (e) { /* refeito no próximo Sincronizar */ } }
+    return { failed, person: novo };
+  }
+
   /* Planilha das anamneses que o responsável preenche pelo link. Só a conta da clínica cria (o robô roda nela). */
   async function ensureAnamSheet(G, cfg, who, staff, say) {
     const info = await getClinicInfo(G, cfg);
@@ -533,6 +596,14 @@
   }
 
   /* ---------- pacientes ---------- */
+  /* CPF: confere os dois dígitos verificadores */
+  function cpfOk(v) {
+    const d = String(v || '').replace(/\D/g, '');
+    if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+    const dv = n => { let s = 0; for (let i = 0; i < n; i++) s += Number(d[i]) * (n + 1 - i); const r = (s * 10) % 11; return r === 10 ? 0 : r; };
+    return dv(9) === Number(d[9]) && dv(10) === Number(d[10]);
+  }
+  const fmtCpf = v => { const d = String(v || '').replace(/\D/g, ''); return d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : v; };
   function normPatient(p) {
     if (!PAGAMENTO[p.pagamento]) p.pagamento = p.convenio ? 'plano' : 'particular';
     return p;
@@ -560,7 +631,10 @@
     if ((email1 || email2) && !aceita) throw new Error('Marque que o responsável aceita receber e-mails da clínica.');
     const fone = phoneProblem(input.telefone);
     if (fone) throw new Error(fone);
+    const cpf = String(input.resp_cpf || '').replace(/\D/g, '');
+    if (cpf && !cpfOk(cpf)) throw new Error('O CPF do responsável não confere. Confira os números.');
     const base = {
+      resp_cpf: cpf ? fmtCpf(cpf) : '', resp_endereco: t(input.resp_endereco),
       email1, email2, aceita_email: aceita ? 'sim' : '',
       nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
       observacoes: t(input.observacoes), ativo: input.ativo === false ? 'não' : 'sim', pagamento,
@@ -1448,6 +1522,52 @@
     });
     await G.updateValues(fin, `Repasses!A2:C${rows.length + 1}`, rows);
   }
+  /* Chaves soltas na aba Config do financeiro (contador, pedido de envio...) */
+  async function getFinConf(G, cfg) {
+    const { fin } = await finIds(G, cfg);
+    if (!fin) return {};
+    const c = await G.getValues(fin, 'Config!A2:B'); const o = {};
+    c.forEach(([k, v]) => { if (k) o[k] = v || ''; });
+    return o;
+  }
+  async function setFinConf(G, cfg, vals, who, staff) {
+    if (!canFin(cfg, staff, who)) throw new Error('Só administrador ou gerente muda o financeiro.');
+    const { fin } = await finIds(G, cfg);
+    if (!fin) throw new Error('O financeiro ainda não foi criado. Clique em Sincronizar acessos com a conta da clínica.');
+    const c = await G.getValues(fin, 'Config!A2:B');
+    for (const [k, v] of Object.entries(vals)) {
+      const i = c.findIndex(r => r[0] === k);
+      const row = i >= 0 ? i + 2 : (c.push([k, '']), c.length + 1);
+      await G.updateValues(fin, `Config!A${row}:B${row}`, [[k, String(v == null ? '' : v)]]);
+      c[row - 2] = [k, String(v == null ? '' : v)];
+    }
+  }
+  /* Recebido no mês, com o responsável e o CPF de cada um: é o que o contador precisa pra emitir as notas. */
+  async function contadorReport(G, cfg, ym) {
+    const { from, to } = monthRange(ym);
+    const [recs, pats] = await Promise.all([listReceipts(G, cfg, {}), listPatients(G, cfg)]);
+    const byId = {}; pats.forEach(p => { byId[p.id] = p; });
+    const linhas = recs.filter(r => !r.cancelado && r.status !== 'aberto' && r.data >= from && r.data <= to).sort((a, b) => (a.data + a.paciente_nome).localeCompare(b.data + b.paciente_nome))
+      .map(r => { const p = byId[r.paciente_id] || {}; return { data: r.data, paciente: r.paciente_nome || p.nome || '', responsavel: p.responsavel || '', cpf: p.resp_cpf || '', endereco: p.resp_endereco || '',
+        descricao: descRec(r), forma: r.forma || '', valor: r.valor || 0, nf: r.nf_numero || '', paciente_id: r.paciente_id }; });
+    const semCpf = [...new Map(linhas.filter(l => !l.cpf).map(l => [l.paciente_id, l.paciente])).values()];
+    return { ym, linhas, total: Math.round(linhas.reduce((n, l) => n + l.valor, 0) * 100) / 100, semCpf };
+  }
+  /* Uma linha por recebimento = uma nota. Ex.: avulsa de R$ 80 e depois pacote de R$ 220 viram duas notas. */
+  function descRec(r) {
+    const area = AREA_NOMES[r.area] || '';
+    if (r.tipo === 'sessao') { const d = /\|/.test(r.referencia || '') ? '' : ''; return ('Sessão avulsa' + (area ? ' de ' + area : '') + (r.descricao ? ' · ' + r.descricao : '') + d).trim(); }
+    if (r.tipo === 'pacote') return 'Pacote de ' + (r.sessoes || '?') + ' sessões' + (area ? ' de ' + area : '') + (r.inicio ? ' a partir de ' + r.inicio.split('-').reverse().join('/') : '');
+    return r.descricao || 'Outro';
+  }
+  function contadorCsv(rep) {
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const br = d => String(d || '').split('-').reverse().join('/');
+    const head = ['Data do pagamento', 'Paciente', 'Responsável financeiro', 'CPF', 'Endereço', 'Descrição', 'Forma', 'Valor', 'Nota emitida'];
+    const rows = rep.linhas.map(l => [br(l.data), l.paciente, l.responsavel, l.cpf, l.endereco, l.descricao, l.forma, String(l.valor.toFixed(2)).replace('.', ','), l.nf]);
+    rows.push(['', '', '', '', '', '', 'Total', String(rep.total.toFixed(2)).replace('.', ','), '']);
+    return '\uFEFF' + [head].concat(rows).map(r => r.map(q).join(';')).join('\r\n');
+  }
   async function listPaid(G, cfg, ym) {
     const { fin } = await finIds(G, cfg);
     if (!fin) return [];
@@ -1532,8 +1652,8 @@
   const api = {
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
-    patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, changeStaffEmail, syncAccess, setupClinic,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,

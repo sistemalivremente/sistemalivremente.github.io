@@ -39,6 +39,7 @@
   const me = () => LM.normEmail(S.user.email);
   const isAdmin = () => S.role && S.role.mode === 'staff' && (S.role.perfil === 'admin' || LM.isOwner(cfg, S.user.email));
   const canManage = () => S.role && S.role.mode === 'staff' && LM.canManage(cfg, S.role.staff, S.user.email);
+  const canFinUI = () => isAdmin() || (S.role && S.role.perfil === 'gerente');
   const atendem = () => (S.role.staff || []).filter(s => s.ativo && s.atende && s.calId).sort(LM.byName);
   function pagChip(p, info) {
     const k = typeof p === 'string' ? p : p.pagamento;
@@ -517,19 +518,27 @@
     main(header('Pacientes', `${n} ${n === 1 ? 'paciente ativo' : 'pacientes ativos'}`, `<button class="btn primary" data-act="new-pac">${ic('plus')}Novo paciente</button>`) + `
       <div class="toolbar"><input type="search" id="psearch" placeholder="Buscar pelo nome" data-input="psearch">
         <select id="pfil" data-change="pfil"><option value="">Todas as formas</option>${Object.entries(LM.PAGAMENTO).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
-        <label class="check" style="margin:0"><input type="checkbox" id="pinat" data-change="pfil"> Mostrar inativos</label></div>
+        <label class="check" style="margin:0"><input type="checkbox" id="pinat" data-change="pfil"> Mostrar inativos</label>
+        <label class="check" style="margin:0"><input type="checkbox" id="psemcpf" data-change="pfil"> Só sem CPF (${S.patients.filter(p => p.ativo !== 'não' && !p.resp_cpf).length})</label>
+        ${canFinUI() ? '<span class="sp"></span><button class="btn small" data-act="pac-cpf">Relação com CPF</button>' : ''}</div>
       <div class="card" id="plist"></div>
       <p class="fine" style="margin-top:10px">O cadastro guarda só dados administrativos. Informação clínica vai nas evoluções.</p>`);
     paintPatients();
   }
+  function pacCpfCsv() {
+    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = S.patients.filter(p => p.ativo !== 'não').map(p => [p.nome, p.nascimento ? br(p.nascimento) : '', p.responsavel, p.resp_cpf, p.telefone, p.email1, p.resp_endereco, LM.PAGAMENTO[p.pagamento] || '']);
+    const csv = '\uFEFF' + [['Paciente', 'Nascimento', 'Responsável financeiro', 'CPF', 'Telefone', 'E-mail', 'Endereço', 'Atendimento']].concat(rows).map(r => r.map(q).join(';')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'Pacientes_com_CPF.csv'; a.click();
+  }
   function paintPatients() {
     const q = (document.getElementById('psearch').value || '').trim().toLowerCase();
-    const fil = document.getElementById('pfil').value, inat = document.getElementById('pinat').checked;
-    const list = S.patients.map((p, i) => [p, i]).filter(([p]) => (!q || p.nome.toLowerCase().includes(q)) && (!fil || p.pagamento === fil) && (inat || p.ativo !== 'não'));
+    const fil = document.getElementById('pfil').value, inat = document.getElementById('pinat').checked, semcpf = document.getElementById('psemcpf').checked;
+    const list = S.patients.map((p, i) => [p, i]).filter(([p]) => (!q || p.nome.toLowerCase().includes(q)) && (!fil || p.pagamento === fil) && (inat || p.ativo !== 'não') && (!semcpf || !p.resp_cpf));
     document.getElementById('plist').innerHTML = list.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>Responsável</th><th>Telefone</th><th>Atendimento</th><th></th></tr></thead><tbody>` +
       list.map(([p, i]) => `<tr class="click" data-act="edit-pac" data-i="${i}">
         <td><div class="who-cell"><span class="avatar">${esc(initials(p.nome))}</span><div><div class="n">${esc(p.nome)}</div><div class="s">${p.nascimento ? br(p.nascimento) + ' · ' + age(p.nascimento) : 'Nascimento não informado'}</div></div></div></td>
-        <td class="${p.responsavel ? '' : 'hide-m'}">${esc(p.responsavel) || '<span class="muted">-</span>'}</td>
+        <td class="${p.responsavel ? '' : 'hide-m'}">${esc(p.responsavel) || '<span class="muted">-</span>'}${p.pagamento !== 'plano' ? `<div class="s">${p.resp_cpf ? 'CPF ' + esc(p.resp_cpf) : '<span style="color:var(--amber)">sem CPF</span>'}</div>` : ''}</td>
         <td class="${p.telefone ? '' : 'hide-m'}">${esc(p.telefone) || '<span class="muted">-</span>'}</td>
         <td>${pagChip(p)}</td>
         <td style="text-align:right">${p.ativo === 'não' ? '<span class="chip red">inativo</span>' : ''}</td></tr>`).join('') + '</tbody></table>'
@@ -547,7 +556,10 @@
           ${p.id ? `<div class="field"><label>Situação</label><label class="check" style="min-height:42px"><input type="checkbox" name="ativo" value="1" ${p.ativo === 'não' ? '' : 'checked'}> Paciente ativo</label></div>` : ''}</div>
       </fieldset>
       <fieldset class="fs"><legend>Responsável e contato</legend>
-        <div class="grid2"><div class="field"><label>Responsável</label><input name="responsavel" value="${esc(p.responsavel || '')}"></div>
+        <div class="grid2"><div class="field"><label>Responsável financeiro</label><input name="responsavel" value="${esc(p.responsavel || '')}" placeholder="Quem paga e sai na nota"></div>
+          <div class="field"><label>CPF do responsável</label><input name="resp_cpf" inputmode="numeric" value="${esc(p.resp_cpf || '')}" placeholder="000.000.000-00" maxlength="14"><div class="fine">Vai pro contador emitir a nota fiscal.</div></div></div>
+        <div class="field"><label>Endereço do responsável (opcional)</label><input name="resp_endereco" value="${esc(p.resp_endereco || '')}" placeholder="Rua, número, bairro, cidade"></div>
+        <div class="grid2">
           <div class="field"><label>Telefone (WhatsApp)</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(DDD) 99999-9999"><div class="fine">Sempre com DDD. De outro país, comece com +.</div></div></div>
         <div class="grid2"><div class="field"><label>E-mail 1</label><input type="email" name="email1" value="${esc(p.email1 || '')}" autocomplete="off" placeholder="responsavel@email.com"></div>
           <div class="field"><label>E-mail 2 (opcional)</label><input type="email" name="email2" value="${esc(p.email2 || '')}" autocomplete="off"></div></div>
@@ -876,12 +888,49 @@
       <div id="finbody"></div>`);
     paintFin();
   }
+  async function contadorBaixar() {
+    const rep = await LM.contadorReport(S.G, cfg, S.finYm);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([LM.contadorCsv(rep)], { type: 'text/csv;charset=utf-8' }));
+    a.download = `Recebimentos_${S.finYm}_contador.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    if (rep.semCpf.length) toast(rep.semCpf.length + ' paciente(s) sem CPF do responsável.', true);
+  }
+  async function contadorForm() {
+    modal('Enviar ao contador', '<div class="loading"><span class="spin"></span>Montando a lista do mês...</div>', '<button type="button" class="btn" data-act="close">Fechar</button>');
+    let rep, k;
+    try { [rep, k] = await Promise.all([LM.contadorReport(S.G, cfg, S.finYm), LM.getFinConf(S.G, cfg)]); }
+    catch (e) { return modal('Enviar ao contador', `<div class="note bad">${esc(e.message)}</div>`, '<button type="button" class="btn" data-act="close">Fechar</button>'); }
+    S._cont = rep;
+    const ja = k.envio_feito_mes === S.finYm && k.envio_feito ? `<div class="note warn">Este mês já foi enviado em ${new Date(k.envio_feito).toLocaleString('pt-BR')} pra ${esc(k.envio_feito_para || '')}. Pode mandar de novo se mudou algo.</div>` : '';
+    modal('Enviar ao contador · ' + ymLabel(S.finYm), `${ja}
+      <div class="kpis" style="grid-template-columns:repeat(2,1fr)"><div class="card kpi"><div class="l">Pagamentos (= notas)</div><div class="v">${rep.linhas.length}</div></div><div class="card kpi k-green"><div class="l">Total</div><div class="v">${brl(rep.total)}</div></div></div>
+      ${rep.semCpf.length ? `<div class="note bad">Sem CPF do responsável: <b>${rep.semCpf.map(esc).join(', ')}</b>. Dá pra enviar assim, mas o contador vai pedir. Preencha em Pacientes.</div>` : rep.linhas.length ? '<div class="note ok">Todos os pagamentos têm CPF.</div>' : ''}
+      <p class="fine">Cada pagamento é uma linha e uma nota. Ex.: avulsa de R$ 80 num dia e o pacote de R$ 220 depois saem como duas notas separadas.</p>
+      <div class="grid2"><div class="field"><label>Nome do contador</label><input name="cnome" value="${esc(k.contador_nome || '')}"></div>
+        <div class="field"><label>E-mail do contador <span class="req">*</span></label><input type="email" name="cmail" value="${esc(k.contador_email || '')}" required></div></div>
+      <div id="contres"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button type="button" class="btn" data-act="contador-csv">Baixar planilha</button><button class="btn primary" type="submit" ${rep.linhas.length ? '' : 'disabled'}>Enviar por e-mail</button>`, { form: 'contador' });
+  }
+  async function submitContador(f) {
+    const d = Object.fromEntries(new FormData(f)), box = document.getElementById('contres'), btn = f.querySelector('button[type=submit]');
+    const mail = String(d.cmail || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail)) { box.innerHTML = '<div class="note bad">Confira o e-mail do contador.</div>'; return; }
+    const c = await loadClinic();
+    if (!c.emailUrl || !SCRIPT_RE.test(c.emailUrl)) { box.innerHTML = '<div class="note bad">O robô de e-mails não está ligado. Veja em Equipe > E-mails automáticos.</div>'; return; }
+    btn.disabled = true; box.innerHTML = '<div class="note info"><span class="spin"></span> Enviando...</div>';
+    try {
+      await LM.setFinConf(S.G, cfg, { contador_nome: String(d.cnome || '').trim(), contador_email: mail, envio_pedido: new Date().toISOString(), envio_mes: S.finYm }, S.user.email, S.role.staff);
+      const r = await (await fetch(c.emailUrl + '?a=contador&m=' + S.finYm, { cache: 'no-store' })).json();
+      if (!r.ok) throw new Error(r.msg || 'O robô não conseguiu enviar.');
+      closeModal(); toast(`Enviado pra ${r.para}: ${r.n} pagamento(s), ${brl(r.total)}.`);
+    } catch (e) { btn.disabled = false; box.innerHTML = `<div class="note bad">Não foi enviado: ${esc(e.message)}. Se o robô ainda não está na versão 1.6, atualize em Equipe > E-mails automáticos.</div>`; }
+  }
   function paintFin() {
     const r = S.fin, el = document.getElementById('finbody'); if (!el) return;
     if (S.finTab === 'resumo') {
       const semNF = S.finSemNF ? r.receipts.filter(x => !x.nf_numero) : r.receipts;
       el.innerHTML = `<div class="toolbar"><label class="check" style="margin:0"><input type="checkbox" data-change="fin-nf" ${S.finSemNF ? 'checked' : ''}> Só os sem nota fiscal (${r.semNF})</label><span class="sp"></span>
-          <button class="btn small" data-act="fin-csv">Exportar CSV</button><a class="btn small" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir o Emissor Nacional de NFS-e</a></div>
+          <button class="btn small primary" data-act="contador">Enviar ao contador</button><button class="btn small" data-act="contador-csv">Planilha do contador</button><a class="btn small" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir o Emissor Nacional de NFS-e</a></div>
         <div class="card">${semNF.length ? `<table class="tbl"><thead><tr><th>Data</th><th>Paciente</th><th>O quê</th><th>Forma</th><th style="text-align:right">Valor</th><th>Nota fiscal</th><th></th></tr></thead><tbody>${semNF.map(x => { const i = r.receipts.indexOf(x); return `<tr>
           <td>${br(x.data)}</td><td><div class="n">${esc(x.paciente_nome)}</div><div class="s">por ${esc(x.lancado_por)}</div></td><td>${esc(tipoTxt(x))}${x.obs ? `<div class="s">${esc(x.obs)}</div>` : ''}</td><td>${esc(x.forma)}</td>
           <td style="text-align:right"><b>${brl(x.valor)}</b></td>
@@ -1235,7 +1284,7 @@
     s = s || {};
     const self = s.email && LM.normEmail(s.email) === me();
     modal(s.email ? 'Editar acesso' : 'Adicionar pessoa', `
-      <div class="field"><label>E-mail Google da pessoa <span class="req">*</span></label><input type="email" name="email" value="${esc(s.email || '')}" ${s.email ? 'readonly' : ''} required autocomplete="off"></div>
+      <div class="field"><label>E-mail Google da pessoa <span class="req">*</span></label><input type="email" name="email" value="${esc(s.email || '')}" ${s.email ? 'readonly' : ''} required autocomplete="off">${s.email && !self ? `<button type="button" class="btn small ghost" style="margin-top:6px" data-act="troca-email" data-e="${esc(s.email)}">Trocar e-mail</button>` : ''}</div>
       <div class="field"><label>Nome <span class="req">*</span></label><input name="nome" value="${esc(s.nome || '')}" required autocomplete="off"></div>
       <div class="grid2">
         <div class="field"><label>Perfil <span class="req">*</span></label><select name="perfil" data-change="perfil" data-prev="${esc(s.perfil || '')}" required ${self ? 'disabled' : ''}>
@@ -1276,6 +1325,25 @@
     if (cals.length && cals.some(c => /usage limits|quota/i.test(c.error))) h += `<div class="note warn"><b>O Google pausou o compartilhamento de agendas por algumas horas.</b> Ele limita quantas vezes dá pra compartilhar agenda num período curto. Nada se perdeu: espere umas 2 ou 3 horas e clique em "Sincronizar acessos" de novo. Agora o sistema só mexe no que estiver faltando.<br><span class="fine">${cals.length} liberação(ões) ficaram pra depois.</span></div>`;
     else if (cals.length) h += `<div class="note bad"><b>${cals.length} liberação(ões) de agenda falharam.</b> Entre com a conta da clínica e clique em "Sincronizar acessos".<br><span class="fine">${esc(cals[0].error)}</span></div>`;
     return h;
+  }
+  function trocaEmailForm(email) {
+    modal('Trocar e-mail', `<p style="margin-top:0">E-mail atual: <b>${esc(email)}</b></p>
+      <div class="field"><label>E-mail Google novo <span class="req">*</span></label><input type="email" name="novo" required autocomplete="off"></div>
+      <div class="note info">A pessoa continua com a mesma agenda, as mesmas sessões e a mesma planilha de evoluções. O e-mail antigo perde o acesso. Se o app do Google ainda estiver em teste, coloque o e-mail novo em "Usuários de teste".</div>
+      <input type="hidden" name="velho" value="${esc(email)}"><div id="trocares"></div>`,
+      `<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Trocar</button>`, { form: 'troca' });
+  }
+  async function submitTroca(f) {
+    const d = Object.fromEntries(new FormData(f)), box = document.getElementById('trocares'), btn = f.querySelector('button[type=submit]');
+    if (!confirm(`Trocar ${d.velho} por ${d.novo}?`)) return;
+    btn.disabled = true;
+    let r;
+    try { r = await LM.changeStaffEmail(S.G, cfg, d.velho, d.novo, S.user.email, m => { box.innerHTML = `<div class="note info"><span class="spin"></span> ${esc(m)}...</div>`; }); }
+    catch (e) { btn.disabled = false; box.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    S.role.staff = null;
+    if (r.failed.length) { box.innerHTML = '<div class="note ok">E-mail trocado. Alguns itens falharam:</div>' + failureHtml(r.failed) + '<div class="fine">Clique em Sincronizar acessos depois pra completar.</div>'; btn.remove(); }
+    else { closeModal(); toast('E-mail trocado. Ela já pode entrar com o e-mail novo.'); }
+    return viewEquipe();
   }
   async function submitStaff(f) {
     const d = Object.fromEntries(new FormData(f));
@@ -1660,6 +1728,9 @@
     'pay-open': el => payOpen(el),
     'ther-swap': el => therSwap(Number(el.dataset.i)),
     'evo-cobrar': el => evoCobrar(Number(el.dataset.i)),
+    contador: () => contadorForm(),
+    'pac-cpf': () => pacCpfCsv(),
+    'contador-csv': () => contadorBaixar().catch(e => toast(e.message, true)),
     'cobrar-link': el => cobrarLink(el),
     'cobrar-copy': () => { (navigator.clipboard ? navigator.clipboard.writeText(S._cobrarTxt) : Promise.reject()).then(() => toast('Mensagem copiada.')).catch(() => prompt('Copie a mensagem:', S._cobrarTxt)); },
     'hist-open': el => histOpen(el.dataset.p),
@@ -1728,6 +1799,7 @@
     'edit-pac': el => patForm(S.patients[Number(el.dataset.i)]),
     'new-staff': () => staffForm(null),
     'edit-staff': el => staffForm(S.role.staff[Number(el.dataset.i)]),
+    'troca-email': el => trocaEmailForm(el.dataset.e),
     'off-staff': async el => {
       if (!confirm('Desativar o acesso desta pessoa? Ela perde a planilha e as agendas na hora.')) return;
       el.disabled = true;
@@ -1812,7 +1884,7 @@
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);
     }
   };
-  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep };
+  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep, troca: submitTroca, contador: submitContador };
 
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');
