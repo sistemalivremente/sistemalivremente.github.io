@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.6';
+var VERSAO = '1.7';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -77,7 +77,8 @@ function doGet(e) {
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
   if (q.a === 'info') return json_(infoSessao_(q.t));
   if (q.a === 'anam_info') return json_(infoAnam_(q.t));
-  if (q.a === 'contador') { try { return json_(contador_(q.m)); } catch (err) { prop_('ERRO', 'Envio ao contador: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, msg: 'Não consegui enviar: ' + ((err && err.message) || err) }); } }
+  if (q.a === 'contador') { return json_({ ok: false, msg: 'Atualize o sistema (versão 2.6 ou mais nova) pra enviar ao contador.' }); }
+  if (false) { try { return json_(contador_(q.m)); } catch (err) { prop_('ERRO', 'Envio ao contador: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, msg: 'Não consegui enviar: ' + ((err && err.message) || err) }); } }
   if (q.a === 'evo_info') { try { return json_(infoEvo_(q.c)); } catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente abrir o link de novo em instantes.' }); } }
   if (q.a === 'resp') return json_(responder(q.t, q.r, q.obs));
   if (q.t) return paginaSessao_(q.t, q.r);
@@ -170,6 +171,10 @@ var ANAM_DIAS = 15;
 function doPost(e) {
   var corpo = {};
   try { corpo = JSON.parse((e && e.postData && e.postData.contents) || '{}'); } catch (err) { return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente enviar de novo.' }); }
+  if (corpo.a === 'contador') {
+    try { return json_(contador_(corpo.m, corpo.arquivo, corpo.nome)); }
+    catch (err) { prop_('ERRO', 'Envio ao contador: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, msg: 'Não consegui enviar: ' + ((err && err.message) || err) }); }
+  }
   if (corpo.a === 'evo') {
     try { return json_(salvarEvo_(corpo.c, corpo.dados || {})); }
     catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não foi salvo', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo em instantes.' }); }
@@ -250,59 +255,47 @@ function salvarEvo_(c, d) {
 }
 
 /* ---------- Recebimentos do mês pro contador ----------
-   Só manda se a equipe pediu há pouco (marca gravada no financeiro, que só administrador e gerente editam)
-   e sempre pro e-mail do contador cadastrado lá. Quem chamar o endereço não escolhe destino nem conteúdo. */
-function contador_(ym) {
+   O sistema monta a planilha já protegida por senha (a senha é combinada com o contador por fora, nunca vai no e-mail).
+   O robô só manda se a equipe pediu há pouco (marca no financeiro, que só administrador e gerente editam)
+   e sempre pro e-mail do contador cadastrado lá. O texto do e-mail não leva nome nem CPF. */
+function contador_(ym, arquivo, nome) {
   if (!/^\d{4}-\d{2}$/.test(ym || '')) return { ok: false, msg: 'Mês inválido.' };
+  if (!arquivo || typeof arquivo !== 'string' || arquivo.length > 8000000) return { ok: false, msg: 'Arquivo ausente ou grande demais.' };
+  if (!/^[\w .-]{1,80}\.xlsx$/.test(nome || '')) return { ok: false, msg: 'Nome de arquivo inválido.' };
   var c = clinica_();
   if (!c.finId || !c.recId) return { ok: false, msg: 'O financeiro ainda não foi criado.' };
-  var finSS = SpreadsheetApp.openById(c.finId), conf = finSS.getSheetByName('Config'), cv = conf.getDataRange().getDisplayValues(), k = {};
+  var conf = SpreadsheetApp.openById(c.finId).getSheetByName('Config'), cv = conf.getDataRange().getDisplayValues(), k = {};
   cv.forEach(function (r) { if (r[0]) k[r[0]] = r[1]; });
   var ped = Date.parse(k.envio_pedido || '');
   if (isNaN(ped) || Date.now() - ped > 10 * 60000 || k.envio_mes !== ym) return { ok: false, msg: 'Pedido de envio não encontrado. Tente de novo pelo sistema.' };
   if (!valido_(k.contador_email)) return { ok: false, msg: 'E-mail do contador não cadastrado.' };
-  var recSS = SpreadsheetApp.openById(c.recId);
-  var nomes = {}; try { recSS.getSheetByName('Precos').getDataRange().getDisplayValues().slice(1).forEach(function (r) { if (r[0]) nomes[r[0]] = r[1]; }); } catch (e) { /* */ }
-  var rv = recSS.getSheetByName('Recebimentos').getDataRange().getDisplayValues(), rh = rv[0] || [];
-  var pv = SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes').getDataRange().getDisplayValues(), ph = pv[0] || [], pac = {};
-  pv.slice(1).forEach(function (r) { var o = {}; ph.forEach(function (h, j) { o[h] = r[j]; }); if (o.id) pac[o.id] = o; });
-  var br = function (d) { return String(d || '').split('-').reverse().join('/'); };
+  var bytes = Utilities.base64Decode(arquivo);
+  if (!(bytes.length > 8 && (bytes[0] & 255) === 0xD0 && (bytes[1] & 255) === 0xCF)) return { ok: false, msg: 'A planilha precisa estar protegida por senha.' };   // arquivo do Office criptografado
+  /* conta e soma direto da planilha de recebimentos, sem dados pessoais */
+  var rv = SpreadsheetApp.openById(c.recId).getSheetByName('Recebimentos').getDataRange().getDisplayValues(), rh = rv[0] || [];
   var num = function (v) { var x = String(v || '').replace(/[^0-9,.-]/g, ''); if (x.indexOf(',') >= 0) x = x.replace(/\./g, '').replace(',', '.'); return Number(x) || 0; };
-  var linhas = [];
+  var n = 0, total = 0;
   rv.slice(1).forEach(function (r) {
     var o = {}; rh.forEach(function (h, j) { o[h] = r[j]; });
     if (!o.id || o.cancelado || o.status === 'aberto' || String(o.data || '').slice(0, 7) !== ym) return;
-    var p = pac[o.paciente_id] || {}, area = nomes[o.area] || '';
-    var desc = o.tipo === 'sessao' ? 'Sessão avulsa' + (area ? ' de ' + area : '') + (o.descricao ? ' · ' + o.descricao : '')
-      : o.tipo === 'pacote' ? 'Pacote de ' + (o.sessoes || '?') + ' sessões' + (area ? ' de ' + area : '') + (o.inicio ? ' a partir de ' + br(o.inicio) : '') : (o.descricao || 'Outro');
-    linhas.push({ data: o.data, paciente: o.paciente_nome || p.nome || '', resp: p.responsavel || '', cpf: p.resp_cpf || '', end: p.resp_endereco || '', desc: desc, forma: o.forma || '', valor: num(o.valor), nf: o.nf_numero || '' });
+    n++; total += num(o.valor);
   });
-  linhas.sort(function (a, b) { return (a.data + a.paciente).localeCompare(b.data + b.paciente); });
-  var total = Math.round(linhas.reduce(function (n, l) { return n + l.valor; }, 0) * 100) / 100;
-  var q = function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+  total = Math.round(total * 100) / 100;
   var reais = function (v) { return v.toFixed(2).replace('.', ','); };
-  var csv = '\uFEFF' + [['Data do pagamento', 'Paciente', 'Responsável financeiro', 'CPF', 'Endereço', 'Descrição', 'Forma', 'Valor', 'Nota emitida']].concat(
-    linhas.map(function (l) { return [br(l.data), l.paciente, l.resp, l.cpf, l.end, l.desc, l.forma, reais(l.valor), l.nf]; }), [['', '', '', '', '', '', 'Total', reais(total), '']])
-    .map(function (r) { return r.map(q).join(';'); }).join('\r\n');
   var meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   var mesNome = meses[Number(ym.slice(5)) - 1] + '/' + ym.slice(0, 4);
-  var semCpf = linhas.filter(function (l) { return !l.cpf; }).length;
-  var tab = '<table style="border-collapse:collapse;font-size:13px"><tr>' + ['Data', 'Paciente', 'Responsável', 'CPF', 'Descrição', 'Valor'].map(function (h) { return '<th style="text-align:left;border-bottom:2px solid #14284b;padding:4px 8px">' + h + '</th>'; }).join('') + '</tr>' +
-    linhas.map(function (l) { return '<tr>' + [br(l.data), l.paciente, l.resp, l.cpf || '<b style="color:#b3261e">sem CPF</b>', l.desc, 'R$ ' + reais(l.valor)].map(function (v, i) { return '<td style="border-bottom:1px solid #e1e7ee;padding:4px 8px">' + (i === 3 ? v : esc_(v)) + '</td>'; }).join('') + '</tr>'; }).join('') +
-    '<tr><td colspan="5" style="padding:6px 8px;text-align:right"><b>Total</b></td><td style="padding:6px 8px"><b>R$ ' + reais(total) + '</b></td></tr></table>';
-  var html = '<p>Olá' + (k.contador_nome ? ', ' + esc_(k.contador_nome) : '') + '!</p><p>Seguem os recebimentos de <b>' + mesNome + '</b> do ' + esc_(c.nome) + (c.cnpj ? ' (CNPJ ' + esc_(c.cnpj) + ')' : '') +
-    ' para emissão das notas. Cada linha é um pagamento, ou seja, uma nota. A planilha vai em anexo.</p>' + (semCpf ? '<p style="color:#b3261e">' + semCpf + ' pagamento(s) ainda sem CPF do responsável. Mandamos assim que tivermos.</p>' : '') + tab +
+  var html = '<p>Olá' + (k.contador_nome ? ', ' + esc_(k.contador_nome) : '') + '!</p><p>Segue em anexo a planilha de recebimentos de <b>' + mesNome + '</b> do ' + esc_(c.nome) + (c.cnpj ? ' (CNPJ ' + esc_(c.cnpj) + ')' : '') +
+    ' para emissão das notas: <b>' + n + ' pagamento(s)</b>, total de <b>R$ ' + reais(total) + '</b>. Cada linha da planilha é um pagamento, ou seja, uma nota.</p>' +
+    '<p>A planilha está <b>protegida por senha</b>. É a senha que combinamos com você por fora do e-mail. Se não tiver, fale com a clínica.</p>' +
     '<p style="color:#5f6d80;font-size:12px">Enviado pelo sistema da clínica. Dúvidas, responda este e-mail.</p>';
-  var ctx = contexto_();
-  enviar_(ctx, [k.contador_email], 'Recebimentos de ' + mesNome + ' · ' + c.nome + ' · ' + linhas.length + ' pagamento(s)', html, false,
-    [Utilities.newBlob(csv, 'text/csv', 'Recebimentos_' + ym + '_' + c.nome.replace(/[^A-Za-z0-9]+/g, '_') + '.csv')]);
+  enviar_(contexto_(), [k.contador_email], 'Recebimentos de ' + mesNome + ' · ' + c.nome, html, false,
+    [Utilities.newBlob(bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nome)]);
   var agora = new Date().toISOString();
   [['envio_pedido', ''], ['envio_feito', agora], ['envio_feito_mes', ym], ['envio_feito_para', k.contador_email]].forEach(function (kv) {
-    var i = cv.findIndex ? cv.findIndex(function (r) { return r[0] === kv[0]; }) : -1;
-    if (i < 0) { for (var j = 0; j < cv.length; j++) if (cv[j][0] === kv[0]) { i = j; break; } }
+    var i = -1; for (var j = 0; j < cv.length; j++) if (cv[j][0] === kv[0]) { i = j; break; }
     if (i >= 0) conf.getRange(i + 1, 2).setValue(kv[1]); else { conf.getRange(cv.length + 1, 1, 1, 2).setValues([kv]); cv.push(kv); }
   });
-  return { ok: true, n: linhas.length, total: total, para: k.contador_email, semCpf: semCpf };
+  return { ok: true, n: n, total: total, para: k.contador_email };
 }
 
 function pacientesAba_() { return SpreadsheetApp.openById(CONFIG.SHEET_ID).getSheetByName('Pacientes'); }

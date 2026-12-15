@@ -525,11 +525,14 @@
       <p class="fine" style="margin-top:10px">O cadastro guarda só dados administrativos. Informação clínica vai nas evoluções.</p>`);
     paintPatients();
   }
-  function pacCpfCsv() {
-    const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
-    const rows = S.patients.filter(p => p.ativo !== 'não').map(p => [p.nome, p.nascimento ? br(p.nascimento) : '', p.responsavel, p.resp_cpf, p.telefone, p.email1, p.resp_endereco, LM.PAGAMENTO[p.pagamento] || '']);
-    const csv = '\uFEFF' + [['Paciente', 'Nascimento', 'Responsável financeiro', 'CPF', 'Telefone', 'E-mail', 'Endereço', 'Atendimento']].concat(rows).map(r => r.map(q).join(';')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = 'Pacientes_com_CPF.csv'; a.click();
+  async function pacCpfCsv() {
+    let senha = '';
+    try { senha = (await LM.getFinConf(S.G, cfg)).contador_senha || ''; } catch (e) { /* */ }
+    if (senhaRuim(senha)) return toast('Defina primeiro a senha em Financeiro > Enviar ao contador. A relação usa a mesma senha.', true);
+    const rows = [['Paciente', 'Nascimento', 'Responsável financeiro', 'CPF', 'Telefone', 'E-mail', 'Endereço', 'Atendimento']]
+      .concat(S.patients.filter(p => p.ativo !== 'não').map(p => [p.nome, p.nascimento ? br(p.nascimento) : '', p.responsavel || '', p.resp_cpf || '', p.telefone || '', p.email1 || '', p.resp_endereco || '', LM.PAGAMENTO[p.pagamento] || '']));
+    try { baixar(await xlsxSenha('Pacientes', rows, senha, { widths: [32, 12, 30, 16, 16, 30, 34, 14] }), 'Pacientes_com_CPF.xlsx'); toast('Relação baixada. Abre com a senha do contador.'); }
+    catch (e) { toast(e.message, true); }
   }
   function paintPatients() {
     const q = (document.getElementById('psearch').value || '').trim().toLowerCase();
@@ -888,12 +891,38 @@
       <div id="finbody"></div>`);
     paintFin();
   }
+  /* ---------- planilhas com senha (Excel criptografado, o mesmo do "Proteger com senha" do Excel) ---------- */
+  function loadXP() {
+    if (window.XlsxPopulate) return Promise.resolve(window.XlsxPopulate);
+    return S._xp = S._xp || new Promise((ok, no) => {
+      const sc = document.createElement('script'); sc.src = 'xlsx-populate.min.js?v=1.21.0';
+      sc.onload = () => ok(window.XlsxPopulate); sc.onerror = () => { S._xp = null; no(new Error('Não consegui carregar o gerador de planilhas. Confira a internet.')); };
+      document.head.appendChild(sc);
+    });
+  }
+  const senhaRuim = v => { v = String(v || ''); return v.length < 8 ? 'A senha precisa ter pelo menos 8 caracteres.' : /^(\d)\1+$|^(12345678|123456789|senha123|password)$/i.test(v) ? 'Essa senha é fácil demais.' : ''; };
+  async function xlsxSenha(nomeAba, rows, senha, opts) {
+    opts = opts || {};
+    const XP = await loadXP(), wb = await XP.fromBlankAsync(), sh = wb.sheet(0).name(nomeAba);
+    sh.cell('A1').value(rows);
+    sh.range(1, 1, 1, rows[0].length).style({ bold: true, fill: { type: 'solid', color: '14284B' }, fontColor: 'FFFFFF' });
+    (opts.widths || []).forEach((w, i) => sh.column(i + 1).width(w));
+    const semFundo = { type: 'pattern', pattern: 'none' };   // todo estilo leva o fundo explícito: arquivo 100% válido pro Excel
+    if (rows.length > 1) sh.range(2, 1, rows.length, rows[0].length).style({ fill: semFundo });
+    (opts.money || []).forEach(c => { if (rows.length > 1) sh.range(2, c, rows.length, c).style({ numberFormat: '"R$" #,##0.00', fill: semFundo }); });
+    if (opts.boldLast && rows.length > 1) sh.range(rows.length, 1, rows.length, rows[0].length).style({ bold: true, fill: semFundo });
+    return wb.outputAsync({ type: opts.type || 'blob', password: senha });
+  }
+  function baixar(blob, nome) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+  const CONT_OPTS = { widths: [19, 30, 28, 16, 30, 46, 14, 13, 13], money: [8], boldLast: true };
   async function contadorBaixar() {
-    const rep = await LM.contadorReport(S.G, cfg, S.finYm);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([LM.contadorCsv(rep)], { type: 'text/csv;charset=utf-8' }));
-    a.download = `Recebimentos_${S.finYm}_contador.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    if (rep.semCpf.length) toast(rep.semCpf.length + ' paciente(s) sem CPF do responsável.', true);
+    const f = document.querySelector('form[data-submit="contador"]');
+    const senha = f ? f.csenha.value : '';
+    const ruim = senhaRuim(senha);
+    if (ruim) return toast(ruim + ' Defina a senha do contador antes de baixar.', true);
+    const rep = S._cont || await LM.contadorReport(S.G, cfg, S.finYm);
+    baixar(await xlsxSenha('Recebimentos', LM.contadorRows(rep), senha, CONT_OPTS), `Recebimentos_${S.finYm}_contador.xlsx`);
+    toast('Planilha baixada. Ela abre com a senha do contador.');
   }
   async function contadorForm() {
     modal('Enviar ao contador', '<div class="loading"><span class="spin"></span>Montando a lista do mês...</div>', '<button type="button" class="btn" data-act="close">Fechar</button>');
@@ -908,6 +937,9 @@
       <p class="fine">Cada pagamento é uma linha e uma nota. Ex.: avulsa de R$ 80 num dia e o pacote de R$ 220 depois saem como duas notas separadas.</p>
       <div class="grid2"><div class="field"><label>Nome do contador</label><input name="cnome" value="${esc(k.contador_nome || '')}"></div>
         <div class="field"><label>E-mail do contador <span class="req">*</span></label><input type="email" name="cmail" value="${esc(k.contador_email || '')}" required></div></div>
+      <div class="field"><label>Senha da planilha <span class="req">*</span></label>
+        <div style="display:flex;gap:6px"><input type="password" name="csenha" value="${esc(k.contador_senha || '')}" autocomplete="new-password" minlength="8" style="flex:1"><button type="button" class="btn small" data-act="ver-senha">Mostrar</button></div>
+        <div class="fine">Combine essa senha com o contador por WhatsApp ou telefone, <b>nunca por e-mail</b>. Ela fica guardada aqui e vale pros próximos meses. A Relação com CPF dos pacientes usa a mesma.</div></div>
       <div id="contres"></div>`,
       `<button type="button" class="btn" data-act="close">Voltar</button><button type="button" class="btn" data-act="contador-csv">Baixar planilha</button><button class="btn primary" type="submit" ${rep.linhas.length ? '' : 'disabled'}>Enviar por e-mail</button>`, { form: 'contador' });
   }
@@ -915,22 +947,24 @@
     const d = Object.fromEntries(new FormData(f)), box = document.getElementById('contres'), btn = f.querySelector('button[type=submit]');
     const mail = String(d.cmail || '').trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(mail)) { box.innerHTML = '<div class="note bad">Confira o e-mail do contador.</div>'; return; }
+    const ruim = senhaRuim(d.csenha); if (ruim) { box.innerHTML = `<div class="note bad">${ruim}</div>`; return; }
     const c = await loadClinic();
     if (!c.emailUrl || !SCRIPT_RE.test(c.emailUrl)) { box.innerHTML = '<div class="note bad">O robô de e-mails não está ligado. Veja em Equipe > E-mails automáticos.</div>'; return; }
-    btn.disabled = true; box.innerHTML = '<div class="note info"><span class="spin"></span> Enviando...</div>';
+    btn.disabled = true; box.innerHTML = '<div class="note info"><span class="spin"></span> Protegendo a planilha e enviando...</div>';
     try {
-      await LM.setFinConf(S.G, cfg, { contador_nome: String(d.cnome || '').trim(), contador_email: mail, envio_pedido: new Date().toISOString(), envio_mes: S.finYm }, S.user.email, S.role.staff);
-      const r = await (await fetch(c.emailUrl + '?a=contador&m=' + S.finYm, { cache: 'no-store' })).json();
+      const arquivo = await xlsxSenha('Recebimentos', LM.contadorRows(S._cont), d.csenha, Object.assign({ type: 'base64' }, CONT_OPTS));
+      await LM.setFinConf(S.G, cfg, { contador_nome: String(d.cnome || '').trim(), contador_email: mail, contador_senha: d.csenha, envio_pedido: new Date().toISOString(), envio_mes: S.finYm }, S.user.email, S.role.staff);
+      const r = await (await fetch(c.emailUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'contador', m: S.finYm, arquivo, nome: `Recebimentos_${S.finYm}.xlsx` }) })).json();
       if (!r.ok) throw new Error(r.msg || 'O robô não conseguiu enviar.');
-      closeModal(); toast(`Enviado pra ${r.para}: ${r.n} pagamento(s), ${brl(r.total)}.`);
-    } catch (e) { btn.disabled = false; box.innerHTML = `<div class="note bad">Não foi enviado: ${esc(e.message)}. Se o robô ainda não está na versão 1.6, atualize em Equipe > E-mails automáticos.</div>`; }
+      closeModal(); toast(`Enviado pra ${r.para}: ${r.n} pagamento(s), ${brl(r.total)}. Planilha protegida por senha.`);
+    } catch (e) { btn.disabled = false; box.innerHTML = `<div class="note bad">Não foi enviado: ${esc(e.message)}. Se o robô ainda não está na versão 1.7, atualize em Equipe > E-mails automáticos.</div>`; }
   }
   function paintFin() {
     const r = S.fin, el = document.getElementById('finbody'); if (!el) return;
     if (S.finTab === 'resumo') {
       const semNF = S.finSemNF ? r.receipts.filter(x => !x.nf_numero) : r.receipts;
       el.innerHTML = `<div class="toolbar"><label class="check" style="margin:0"><input type="checkbox" data-change="fin-nf" ${S.finSemNF ? 'checked' : ''}> Só os sem nota fiscal (${r.semNF})</label><span class="sp"></span>
-          <button class="btn small primary" data-act="contador">Enviar ao contador</button><button class="btn small" data-act="contador-csv">Planilha do contador</button><a class="btn small" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir o Emissor Nacional de NFS-e</a></div>
+          <button class="btn small primary" data-act="contador">Enviar ao contador</button><a class="btn small" href="https://www.nfse.gov.br/EmissorNacional" target="_blank" rel="noopener">Abrir o Emissor Nacional de NFS-e</a></div>
         <div class="card">${semNF.length ? `<table class="tbl"><thead><tr><th>Data</th><th>Paciente</th><th>O quê</th><th>Forma</th><th style="text-align:right">Valor</th><th>Nota fiscal</th><th></th></tr></thead><tbody>${semNF.map(x => { const i = r.receipts.indexOf(x); return `<tr>
           <td>${br(x.data)}</td><td><div class="n">${esc(x.paciente_nome)}</div><div class="s">por ${esc(x.lancado_por)}</div></td><td>${esc(tipoTxt(x))}${x.obs ? `<div class="s">${esc(x.obs)}</div>` : ''}</td><td>${esc(x.forma)}</td>
           <td style="text-align:right"><b>${brl(x.valor)}</b></td>
@@ -1283,7 +1317,8 @@
   function staffForm(s) {
     s = s || {};
     const self = s.email && LM.normEmail(s.email) === me();
-    modal(s.email ? 'Editar acesso' : 'Adicionar pessoa', `
+    const off = s.email && !s.ativo;
+    modal(off ? 'Reativar acesso' : s.email ? 'Editar acesso' : 'Adicionar pessoa', `${off ? '<div class="note warn">Esta pessoa está <b>desativada</b>. Confira os dados e clique em <b>Reativar acesso</b>: ela volta a ter a mesma agenda e as mesmas evoluções de antes.</div>' : ''}
       <div class="field"><label>E-mail Google da pessoa <span class="req">*</span></label><input type="email" name="email" value="${esc(s.email || '')}" ${s.email ? 'readonly' : ''} required autocomplete="off">${s.email && !self ? `<button type="button" class="btn small ghost" style="margin-top:6px" data-act="troca-email" data-e="${esc(s.email)}">Trocar e-mail</button>` : ''}</div>
       <div class="field"><label>Nome <span class="req">*</span></label><input name="nome" value="${esc(s.nome || '')}" required autocomplete="off"></div>
       <div class="grid2">
@@ -1300,7 +1335,7 @@
       <div class="note info">Lembrete: o e-mail também precisa estar em "Usuários de teste" no Google Cloud enquanto o app estiver em modo de teste.</div>
       <div id="staffres"></div>`,
       `${s.email && s.ativo && !self ? `<button type="button" class="btn danger" data-act="off-staff" data-e="${esc(s.email)}">Desativar acesso</button>` : ''}<span class="sp"></span>
-       <button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'staff' });
+       <button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">${off ? 'Reativar acesso' : 'Salvar'}</button>`, { form: 'staff' });
   }
   function syncPerfil() {
     const sel = document.querySelector('select[name=perfil]'), w = document.getElementById('atendewrap');
@@ -1730,6 +1765,7 @@
     'evo-cobrar': el => evoCobrar(Number(el.dataset.i)),
     contador: () => contadorForm(),
     'pac-cpf': () => pacCpfCsv(),
+    'ver-senha': el => { const i = el.parentNode.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; el.textContent = i.type === 'password' ? 'Mostrar' : 'Esconder'; },
     'contador-csv': () => contadorBaixar().catch(e => toast(e.message, true)),
     'cobrar-link': el => cobrarLink(el),
     'cobrar-copy': () => { (navigator.clipboard ? navigator.clipboard.writeText(S._cobrarTxt) : Promise.reject()).then(() => toast('Mensagem copiada.')).catch(() => prompt('Copie a mensagem:', S._cobrarTxt)); },

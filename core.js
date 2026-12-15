@@ -1560,6 +1560,13 @@
     if (r.tipo === 'pacote') return 'Pacote de ' + (r.sessoes || '?') + ' sessões' + (area ? ' de ' + area : '') + (r.inicio ? ' a partir de ' + r.inicio.split('-').reverse().join('/') : '');
     return r.descricao || 'Outro';
   }
+  /* Linhas da planilha do contador (cabeçalho, pagamentos, total) com o valor como número */
+  function contadorRows(rep) {
+    const br = d => String(d || '').split('-').reverse().join('/');
+    return [['Data do pagamento', 'Paciente', 'Responsável financeiro', 'CPF', 'Endereço', 'Descrição', 'Forma', 'Valor', 'Nota emitida']]
+      .concat(rep.linhas.map(l => [br(l.data), l.paciente, l.responsavel, l.cpf, l.endereco, l.descricao, l.forma, l.valor, l.nf]))
+      .concat([['', '', '', '', '', '', 'Total', rep.total, '']]);
+  }
   function contadorCsv(rep) {
     const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
     const br = d => String(d || '').split('-').reverse().join('/');
@@ -1653,7 +1660,7 @@
     TZ, ROOMS, PROFILES, PROFILE_LABEL, PAC_HEADERS, EQP_HEADERS, EVO_HEADERS, PAGAMENTO, ESTADOS,
     uuid, sha256Hex, normEmail, toISO, msOf, localParts, localISO, today, addDays, dayRange, overlaps, byName,
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, changeStaffEmail, syncAccess, setupClinic,
-    listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
+    listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
