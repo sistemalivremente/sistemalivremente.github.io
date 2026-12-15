@@ -19,7 +19,7 @@
 
   const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
-    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco'];
+    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco', 'resp_fin'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
   const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone', 'repasse'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
@@ -628,13 +628,13 @@
     if (email2 && !email1) throw new Error('Preencha o e-mail 1 antes do 2.');
     if (email1 && email1 === email2) throw new Error('Os dois e-mails são iguais.');
     const aceita = (email1 || email2) && (input.aceita_email === true || input.aceita_email === '1' || input.aceita_email === 'sim');
-    if ((email1 || email2) && !aceita) throw new Error('Marque que o responsável aceita receber e-mails da clínica.');
+    // e-mail sem o aceite: fica guardado, mas o robô não manda nada (só manda pra quem aceitou)
     const fone = phoneProblem(input.telefone);
     if (fone) throw new Error(fone);
     const cpf = String(input.resp_cpf || '').replace(/\D/g, '');
     if (cpf && !cpfOk(cpf)) throw new Error('O CPF do responsável não confere. Confira os números.');
     const base = {
-      resp_cpf: cpf ? fmtCpf(cpf) : '', resp_endereco: t(input.resp_endereco),
+      resp_cpf: cpf ? fmtCpf(cpf) : '', resp_endereco: t(input.resp_endereco), resp_fin: input.fin_mesmo === '1' ? '' : t(input.resp_fin),
       email1, email2, aceita_email: aceita ? 'sim' : '',
       nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
       observacoes: t(input.observacoes), ativo: input.ativo === false ? 'não' : 'sim', pagamento,
@@ -1548,7 +1548,7 @@
     const [recs, pats] = await Promise.all([listReceipts(G, cfg, {}), listPatients(G, cfg)]);
     const byId = {}; pats.forEach(p => { byId[p.id] = p; });
     const linhas = recs.filter(r => !r.cancelado && r.status !== 'aberto' && r.data >= from && r.data <= to).sort((a, b) => (a.data + a.paciente_nome).localeCompare(b.data + b.paciente_nome))
-      .map(r => { const p = byId[r.paciente_id] || {}; return { data: r.data, paciente: r.paciente_nome || p.nome || '', responsavel: p.responsavel || '', cpf: p.resp_cpf || '', endereco: p.resp_endereco || '',
+      .map(r => { const p = byId[r.paciente_id] || {}; return { data: r.data, paciente: r.paciente_nome || p.nome || '', responsavel: p.resp_fin || p.responsavel || '', cpf: p.resp_cpf || '', endereco: p.resp_endereco || '',
         descricao: descRec(r), forma: r.forma || '', valor: r.valor || 0, nf: r.nf_numero || '', paciente_id: r.paciente_id }; });
     const semCpf = [...new Map(linhas.filter(l => !l.cpf).map(l => [l.paciente_id, l.paciente])).values()];
     return { ym, linhas, total: Math.round(linhas.reduce((n, l) => n + l.valor, 0) * 100) / 100, semCpf };

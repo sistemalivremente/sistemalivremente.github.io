@@ -529,9 +529,9 @@
     let senha = '';
     try { senha = (await LM.getFinConf(S.G, cfg)).contador_senha || ''; } catch (e) { /* */ }
     if (senhaRuim(senha)) return toast('Defina primeiro a senha em Financeiro > Enviar ao contador. A relação usa a mesma senha.', true);
-    const rows = [['Paciente', 'Nascimento', 'Responsável financeiro', 'CPF', 'Telefone', 'E-mail', 'Endereço', 'Atendimento']]
-      .concat(S.patients.filter(p => p.ativo !== 'não').map(p => [p.nome, p.nascimento ? br(p.nascimento) : '', p.responsavel || '', p.resp_cpf || '', p.telefone || '', p.email1 || '', p.resp_endereco || '', LM.PAGAMENTO[p.pagamento] || '']));
-    try { baixar(await xlsxSenha('Pacientes', rows, senha, { widths: [32, 12, 30, 16, 16, 30, 34, 14] }), 'Pacientes_com_CPF.xlsx'); toast('Relação baixada. Abre com a senha do contador.'); }
+    const rows = [['Paciente', 'Nascimento', 'Responsável', 'Responsável financeiro', 'CPF', 'Telefone', 'E-mail', 'Endereço', 'Atendimento']]
+      .concat(S.patients.filter(p => p.ativo !== 'não').map(p => [p.nome, p.nascimento ? br(p.nascimento) : '', p.responsavel || '', p.resp_fin || p.responsavel || '', p.resp_cpf || '', p.telefone || '', p.email1 || '', p.resp_endereco || '', LM.PAGAMENTO[p.pagamento] || '']));
+    try { baixar(await xlsxSenha('Pacientes', rows, senha, { widths: [32, 12, 26, 28, 16, 16, 30, 34, 14] }), 'Pacientes_com_CPF.xlsx'); toast('Relação baixada. Abre com a senha do contador.'); }
     catch (e) { toast(e.message, true); }
   }
   function paintPatients() {
@@ -541,7 +541,7 @@
     document.getElementById('plist').innerHTML = list.length ? `<table class="tbl"><thead><tr><th>Paciente</th><th>Responsável</th><th>Telefone</th><th>Atendimento</th><th></th></tr></thead><tbody>` +
       list.map(([p, i]) => `<tr class="click" data-act="edit-pac" data-i="${i}">
         <td><div class="who-cell"><span class="avatar">${esc(initials(p.nome))}</span><div><div class="n">${esc(p.nome)}</div><div class="s">${p.nascimento ? br(p.nascimento) + ' · ' + age(p.nascimento) : 'Nascimento não informado'}</div></div></div></td>
-        <td class="${p.responsavel ? '' : 'hide-m'}">${esc(p.responsavel) || '<span class="muted">-</span>'}${p.pagamento !== 'plano' ? `<div class="s">${p.resp_cpf ? 'CPF ' + esc(p.resp_cpf) : '<span style="color:var(--amber)">sem CPF</span>'}</div>` : ''}</td>
+        <td class="${p.responsavel ? '' : 'hide-m'}">${esc(p.responsavel) || '<span class="muted">-</span>'}${p.pagamento !== 'plano' ? `<div class="s">${p.resp_fin ? 'Fin.: ' + esc(p.resp_fin) + ' · ' : ''}${p.resp_cpf ? 'CPF ' + esc(p.resp_cpf) : '<span style="color:var(--amber)">sem CPF</span>'}</div>` : ''}</td>
         <td class="${p.telefone ? '' : 'hide-m'}">${esc(p.telefone) || '<span class="muted">-</span>'}</td>
         <td>${pagChip(p)}</td>
         <td style="text-align:right">${p.ativo === 'não' ? '<span class="chip red">inativo</span>' : ''}</td></tr>`).join('') + '</tbody></table>'
@@ -559,15 +559,18 @@
           ${p.id ? `<div class="field"><label>Situação</label><label class="check" style="min-height:42px"><input type="checkbox" name="ativo" value="1" ${p.ativo === 'não' ? '' : 'checked'}> Paciente ativo</label></div>` : ''}</div>
       </fieldset>
       <fieldset class="fs"><legend>Responsável e contato</legend>
-        <div class="grid2"><div class="field"><label>Responsável financeiro</label><input name="responsavel" value="${esc(p.responsavel || '')}" placeholder="Quem paga e sai na nota"></div>
-          <div class="field"><label>CPF do responsável</label><input name="resp_cpf" inputmode="numeric" value="${esc(p.resp_cpf || '')}" placeholder="000.000.000-00" maxlength="14"><div class="fine">Vai pro contador emitir a nota fiscal.</div></div></div>
-        <div class="field"><label>Endereço do responsável (opcional)</label><input name="resp_endereco" value="${esc(p.resp_endereco || '')}" placeholder="Rua, número, bairro, cidade"></div>
-        <div class="grid2">
+        <div class="grid2"><div class="field"><label>Responsável</label><input name="responsavel" value="${esc(p.responsavel || '')}" placeholder="Com quem a clínica fala"></div>
           <div class="field"><label>Telefone (WhatsApp)</label><input type="tel" name="telefone" value="${esc(p.telefone || '')}" placeholder="(DDD) 99999-9999"><div class="fine">Sempre com DDD. De outro país, comece com +.</div></div></div>
         <div class="grid2"><div class="field"><label>E-mail 1</label><input type="email" name="email1" value="${esc(p.email1 || '')}" autocomplete="off" placeholder="responsavel@email.com"></div>
           <div class="field"><label>E-mail 2 (opcional)</label><input type="email" name="email2" value="${esc(p.email2 || '')}" autocomplete="off"></div></div>
-        <label class="check"><input type="checkbox" name="aceita_email" value="1" ${p.aceita_email === 'sim' ? 'checked' : ''}> O responsável aceita receber e-mails e mensagens da clínica (agendamento, lembretes e documentos)</label>
+        <label class="check"><input type="checkbox" name="aceita_email" value="1" ${p.aceita_email === 'sim' ? 'checked' : ''}> O responsável aceita receber e-mails e mensagens da clínica (agendamento, lembretes e documentos)</label><div class="fine" style="margin:-4px 0 8px 26px">Desmarcado: o e-mail fica guardado, mas nada é enviado. Quando marcar, o aviso sai com as sessões que ainda vão acontecer. E-mails só saem em horário comercial.</div>
         <p class="fine" style="margin:4px 0 0">Com e-mail e aceite, o responsável recebe o aviso quando a sessão é marcada e um lembrete na véspera, com botões pra confirmar, reagendar ou cancelar.</p>
+      </fieldset>
+      <fieldset class="fs"><legend>Responsável financeiro (nota fiscal)</legend>
+        <label class="check"><input type="checkbox" name="fin_mesmo" value="1" data-change="fin-mesmo" ${p.resp_fin ? '' : 'checked'}> É o mesmo responsável de cima</label>
+        <div class="field ${p.resp_fin ? '' : 'hidden'}" id="finnome"><label>Nome do responsável financeiro</label><input name="resp_fin" value="${esc(p.resp_fin || '')}" placeholder="Quem paga e sai na nota"></div>
+        <div class="grid2"><div class="field"><label>CPF do responsável financeiro</label><input name="resp_cpf" inputmode="numeric" value="${esc(p.resp_cpf || '')}" placeholder="000.000.000-00" maxlength="14"><div class="fine">Vai pro contador emitir a nota fiscal.</div></div>
+          <div class="field"><label>Endereço (opcional)</label><input name="resp_endereco" value="${esc(p.resp_endereco || '')}" placeholder="Rua, número, bairro, cidade"></div></div>
       </fieldset>
       <fieldset class="fs"><legend>Forma de atendimento</legend>
         <div class="field"><div class="seg">${seg('particular', 'Particular', 'paga por sessão')}${seg('plano', 'Plano de saúde', 'convênio')}${seg('pacote', 'Pacote', 'sessões fechadas')}</div></div>
@@ -1154,7 +1157,8 @@
     loadClinic().then(c => {
       if (!c.emailUrl || !SCRIPT_RE.test(c.emailUrl)) return;
       fetch(c.emailUrl + '?a=ping&s=' + encodeURIComponent(seriesId || ''), { mode: 'no-cors' }).catch(() => {});
-      if (pat && pat.aceita_email === 'sim' && pat.email1) toast('Sessão marcada. O e-mail de aviso sai em instantes para ' + pat.email1 + '.');
+      if (pat && pat.aceita_email === 'sim' && pat.email1) toast('Sessão marcada. O e-mail de aviso pra ' + pat.email1 + ' sai no horário comercial (seg a sex 8h às 18h, sáb 8h às 12h).');
+      else if (pat && pat.email1) toast('Sessão marcada. Sem o aceite de e-mail, a família não recebe aviso. Se marcar o aceite depois, o aviso sai com as próximas sessões.');
     }).catch(() => {});
   }
   async function avisoMail(ids) {
@@ -1175,7 +1179,7 @@
     if (!st || st.unknown) return '<span class="chip">Endereço salvo</span> Não consegui checar o robô daqui. Se os e-mails não chegarem, abra Configurar.';
     if (!st.ligado) return '<span class="chip amber">Falta instalar</span> Rode a função "instalar" no Apps Script (passo 6).';
     if (st.erro) return `<span class="chip red">Atenção</span> ${esc(st.erro)}`;
-    return `<span class="chip green">Ligado</span> Última verificação ${st.ultimo ? when2(st.ultimo) : 'ainda não rodou'} · ${st.cota} envios livres hoje`;
+    return `<span class="chip green">Ligado</span> Última verificação ${st.ultimo ? when2(st.ultimo) : 'ainda não rodou'} · ${st.cota} envios livres hoje${st.comercial === false ? ' · <span class="chip amber">fora do horário comercial: e-mails esperando</span>' : ''}${st.naFila ? ' · ' + st.naFila + ' aviso(s) na fila' : ''}`;
   }
   async function mailCode(url) {
     const r = await fetch('robo-email.gs?v=' + Date.now(), { cache: 'no-store' });
@@ -1884,6 +1888,7 @@
       if (k) room.value = k;
     },
     'serv-set': el => servSet(el),
+    'fin-mesmo': el => { const w = document.getElementById('finnome'); w.classList.toggle('hidden', el.checked); if (el.checked) w.querySelector('input').value = ''; },
     patsel: el => {
       const p = S.patients.find(x => x.id === el.value), box = document.getElementById('patinfo');
       if (!p || !box) return;

@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.7';
+var VERSAO = '1.8';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -88,7 +88,8 @@ function doGet(e) {
 function status_() {
   return {
     ok: true, versao: VERSAO, ligado: !!prop_('INSTALADO') && ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'processar'; }),
-    ultimo: prop_('ULTIMO') || '', erro: prop_('ERRO') || '', cota: MailApp.getRemainingDailyQuota()
+    ultimo: prop_('ULTIMO') || '', erro: prop_('ERRO') || '', cota: MailApp.getRemainingDailyQuota(),
+    comercial: comercial_(), naFila: fila_().length
   };
 }
 
@@ -158,7 +159,8 @@ function avisoCancelamento_(ids) {
     for (var i = 0; i < ordem.length; i++) {
       var g = grupos[ordem[i]].sort(porInicio_);
       var pac = paciente_(ctx, g[0].p.patientId), para = destinatarios_(pac);
-      if (!para.length || MailApp.getRemainingDailyQuota() < para.length) continue;
+      if (!para.length) continue;
+      if (!comercial_() || MailApp.getRemainingDailyQuota() < para.length) { enfileira_({ para: para, assunto: assuntoCancelada_(g), html: emailCancelada_(ctx, pac, g) }); continue; }
       enviar_(ctx, para, assuntoCancelada_(g), emailCancelada_(ctx, pac, g));
     }
   } finally { lock.releaseLock(); }
@@ -427,15 +429,39 @@ function emailAnam_(ctx, p, link) {
 
 /* ---------------------------------------------------------------- rotina (a cada 10 min) */
 
+/* Horário comercial: e-mail pra família só de segunda a sexta, 8h às 18h, e sábado, 8h às 12h.
+   Fora disso nada sai: agendamento, lembrete e anamnese esperam; aviso de cancelamento entra numa fila. */
+var COMERCIAL = { semana: [8, 18], sabado: [8, 12] };
+function comercial_(ms) {
+  var d = new Date(ms || Date.now());
+  var dia = Number(Utilities.formatDate(d, FUSO, 'u')), h = Number(Utilities.formatDate(d, FUSO, 'H'));   // u: 1 = segunda ... 7 = domingo
+  var f = dia <= 5 ? COMERCIAL.semana : dia === 6 ? COMERCIAL.sabado : null;
+  return !!f && h >= f[0] && h < f[1];
+}
+function fila_() { try { return JSON.parse(prop_('FILA') || '[]'); } catch (e) { return []; } }
+function enfileira_(item) { var f = fila_(); f.push(item); prop_('FILA', JSON.stringify(f).slice(0, 400000)); }
+function filaEnvia_(ctx) {
+  var f = fila_(); if (!f.length) return;
+  var resto = [];
+  f.forEach(function (x) {
+    if (MailApp.getRemainingDailyQuota() < x.para.length) { resto.push(x); return; }
+    try { enviar_(ctx, x.para, x.assunto, x.html); } catch (e) { resto.push(x); }
+  });
+  prop_('FILA', JSON.stringify(resto));
+}
+
 function processar(serieOk) {
   if (!prop_('INSTALADO')) return;
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return;
   try {
     var ctx = contexto_();
-    agendamentos_(ctx, typeof serieOk === 'string' ? serieOk : '');
-    lembretes_(ctx);
-    anamneses_(ctx);
+    if (comercial_()) {
+      filaEnvia_(ctx);
+      agendamentos_(ctx, typeof serieOk === 'string' ? serieOk : '');
+      lembretes_(ctx);
+      anamneses_(ctx);
+    }
     try { evolucoes_(); } catch (e) { ctx.erro = ctx.erro || ('Status das sessões: ' + ((e && e.message) || e)); }
     prop_('ULTIMO', new Date().toISOString());
     prop_('ERRO', ctx.erro || '');
@@ -496,7 +522,7 @@ function agendamentos_(ctx, serieOk) {
   salas_().forEach(function (s) {
     listar_(s.cal, agora, agora + 120 * DIA).forEach(function (ev) {
       var p = priv_(ev);
-      if (p.mailSent || p.conf === 'cancelou' || !ev.start || !ev.start.dateTime) return;
+      if ((p.mailSent && p.mailSent !== 'sem-email') || p.conf === 'cancelou' || !ev.start || !ev.start.dateTime) return;
       var criado = Date.parse(ev.created);
       if (criado < desde) return;
       var serie = p.seriesId || ev.id;
@@ -510,7 +536,7 @@ function agendamentos_(ctx, serieOk) {
     var g = grupos[ordem[i]].sort(porInicio_);
     var pac = paciente_(ctx, g[0].p.patientId);
     var para = destinatarios_(pac);
-    if (!para.length) { g.forEach(function (x) { marca_(x, { mailSent: 'sem-email' }); }); continue; }
+    if (!para.length) continue;   // sem e-mail ou sem aceite: espera. Se a clínica marcar o aceite depois, o aviso sai com as sessões que ainda vão acontecer
     if (MailApp.getRemainingDailyQuota() < para.length) { ctx.erro = 'A cota diária de e-mails do Google acabou. Os envios continuam amanhã.'; return; }
     var anexos = semanal_(g) || g.length === 1 ? [ics_(ctx, g)] : g.map(function (x) { return ics_(ctx, [x]); });
     enviar_(ctx, para, assuntoAgendamento_(g), emailAgendamento_(ctx, pac, g, false), false, anexos);
@@ -520,13 +546,13 @@ function agendamentos_(ctx, serieOk) {
 }
 
 function lembretes_(ctx) {
-  var hora = Number(Utilities.formatDate(new Date(), FUSO, 'H'));
-  if (hora < 8 || hora >= 20) return;                              // não manda de madrugada nem à noite
+  if (!comercial_()) return;
+  var sabado = Utilities.formatDate(new Date(), FUSO, 'u') === '6';   // domingo não tem envio: no sábado lembra de segunda também
   var amanha = Date.parse(dataLocal_(Date.now() + DIA) + 'T00:00:00-03:00');
   var desde = Date.parse(prop_('DESDE') || new Date().toISOString());
   var grupos = {}, ordem = [];
   salas_().forEach(function (s) {
-    listar_(s.cal, amanha, amanha + DIA).forEach(function (ev) {
+    listar_(s.cal, amanha, amanha + (sabado ? 2 : 1) * DIA).forEach(function (ev) {
       var p = priv_(ev);
       if (p.remSent || p.conf === 'cancelou' || p.conf === 'nao_vem' || !ev.start || !ev.start.dateTime) return;
       if (Date.parse(ev.start.dateTime) < amanha) return;
