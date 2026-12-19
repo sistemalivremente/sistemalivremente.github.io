@@ -19,7 +19,8 @@
 
   const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
-    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco', 'resp_fin'];
+    'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco', 'resp_fin',
+    'resp_cep', 'resp_rua', 'resp_numero', 'resp_compl', 'resp_bairro', 'resp_cidade', 'resp_uf'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
   const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone', 'repasse'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
@@ -613,6 +614,70 @@
     return rows.map((r, i) => normPatient(toObj(PAC_HEADERS, r, i + 2))).filter(p => p.id).sort(byName);
   }
 
+  /* Endereço por partes (CEP, rua, número...). A linha completa vai em resp_endereco, que é o que o contador lê.
+     Cadastro antigo, só com a linha de texto, continua valendo até alguém preencher pelo CEP. */
+  function endereco(input) {
+    const t = v => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+    const cepD = String(input.resp_cep || '').replace(/\D/g, '');
+    const e = { cep: '', rua: t(input.resp_rua), numero: t(input.resp_numero).slice(0, 20), compl: t(input.resp_compl).slice(0, 60), bairro: t(input.resp_bairro), cidade: t(input.resp_cidade), uf: t(input.resp_uf).toUpperCase().slice(0, 2) };
+    if (cepD && cepD.length !== 8) throw new Error('O CEP tem 8 números. Confira.');
+    if (e.uf && !/^[A-Z]{2}$/.test(e.uf)) throw new Error('A UF tem 2 letras. Ex.: RJ.');
+    e.cep = cepD ? cepD.slice(0, 5) + '-' + cepD.slice(5) : '';
+    const partes = e.rua || e.numero || e.bairro || e.cidade || e.cep;
+    if (!partes) return Object.assign(e, { linha: t(input.resp_endereco_antigo) });
+    if (!e.rua) throw new Error('Preencha a rua do endereço (ou apague o endereço todo).');
+    if (!e.numero) throw new Error('Preencha o número do endereço. Sem número, escreva s/n.');
+    e.linha = [[e.rua, e.numero].join(', ') + (e.compl ? ' - ' + e.compl : ''), e.bairro, [e.cidade, e.uf].filter(Boolean).join('/'), e.cep ? 'CEP ' + e.cep : ''].filter(Boolean).join(' - ');
+    return e;
+  }
+  async function buscaCep(cep, fetchFn) {
+    const d = String(cep || '').replace(/\D/g, '');
+    if (d.length !== 8) throw new Error('O CEP tem 8 números.');
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const tm = ctl ? setTimeout(() => ctl.abort(), 7000) : null;
+    let j;
+    try { const r = await (fetchFn || fetch)('https://viacep.com.br/ws/' + d + '/json/', ctl ? { signal: ctl.signal } : {}); if (!r.ok) throw new Error(); j = await r.json(); }
+    catch (e) { throw new Error('Não consegui buscar o CEP agora. Preencha o endereço na mão.'); }
+    finally { if (tm) clearTimeout(tm); }
+    if (!j || j.erro) throw new Error('CEP não encontrado. Confira os números ou preencha na mão.');
+    return { rua: j.logradouro || '', bairro: j.bairro || '', cidade: j.localidade || '', uf: j.uf || '', compl: j.complemento || '' };
+  }
+
+  /* Importação de responsáveis financeiros (arquivo CSV com ;). Só preenche o que está vazio; o que já existe e é diferente vira aviso ou conflito. */
+  const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function lerCsvResp(texto) {
+    const linhas = String(texto || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim());
+    if (linhas.length < 2) throw new Error('O arquivo está vazio.');
+    const sep = linhas[0].includes(';') ? ';' : ',';
+    const cel = l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(x => x.trim()); };
+    const head = cel(linhas[0]).map(semAcento);
+    const idx = k => head.findIndex(h => h === k);
+    if (idx('nome') < 0 || idx('cpf') < 0) throw new Error('O arquivo precisa das colunas nome e cpf.');
+    return linhas.slice(1).map(l => { const v = cel(l), g = k => (idx(k) >= 0 ? v[idx(k)] || '' : ''); return { nome: g('nome'), cpf: g('cpf'), cep: g('cep'), rua: g('rua'), numero: g('numero'), compl: g('complemento'), bairro: g('bairro'), cidade: g('cidade'), uf: g('uf'), telefone: g('telefone'), email: g('email') }; }).filter(r => r.nome);
+  }
+  function achaPaciente(patients, r) {
+    const cpf = String(r.cpf || '').replace(/\D/g, ''), n = semAcento(r.nome);
+    return patients.find(p => cpf && String(p.resp_cpf || '').replace(/\D/g, '') === cpf) || patients.find(p => n && (semAcento(p.resp_fin) === n || semAcento(p.responsavel) === n)) || null;
+  }
+  function mesclaResponsavel(p, r) {
+    const conflitos = [], avisos = [], dig = v => String(v || '').replace(/\D/g, '');
+    if (!cpfOk(r.cpf)) conflitos.push('CPF do arquivo não confere.');
+    if (p.resp_cpf && dig(p.resp_cpf) !== dig(r.cpf)) conflitos.push('O cadastro já tem outro CPF: ' + p.resp_cpf + '.');
+    const igual = semAcento(r.nome) === semAcento(p.responsavel);
+    if (p.resp_fin && semAcento(p.resp_fin) !== semAcento(r.nome)) conflitos.push('O cadastro já tem outro responsável financeiro: ' + p.resp_fin + '.');
+    const input = Object.assign({}, p, {
+      _row: p._row, _version: p.atualizado_em, ativo: p.ativo !== 'não', aceita_email: p.aceita_email,
+      responsavel: p.responsavel || r.nome, fin_mesmo: (igual || !p.responsavel) ? '1' : '', resp_fin: (igual || !p.responsavel) ? '' : r.nome,
+      resp_cpf: r.cpf, resp_cep: r.cep, resp_rua: r.rua, resp_numero: r.numero, resp_compl: r.compl, resp_bairro: r.bairro, resp_cidade: r.cidade, resp_uf: r.uf, resp_endereco_antigo: ''
+    });
+    let novo = ''; try { novo = endereco(input).linha; } catch (e) { conflitos.push(e.message); }
+    if (p.resp_rua || p.resp_endereco) { if (semAcento(novo) !== semAcento(p.resp_endereco)) avisos.push('Endereço trocado. Antes: ' + (p.resp_endereco || '-') + '.'); }
+    if (r.telefone) { if (!p.telefone) input.telefone = r.telefone; else if (dig(p.telefone).slice(-9) !== dig(r.telefone).slice(-9)) avisos.push('Telefone mantido (' + p.telefone + '). O do arquivo é ' + r.telefone + '.'); }
+    if (r.email) { const e = r.email.trim().toLowerCase(); if (!p.email1) { input.email1 = e; avisos.push('E-mail preenchido. Nada é enviado até marcar o aceite.'); } else if (p.email1 !== e && p.email2 !== e) avisos.push('E-mail mantido (' + p.email1 + ').'); }
+    if (!igual && p.responsavel) avisos.push('Vai como responsável financeiro (o responsável de contato continua ' + p.responsavel + ').');
+    return { input, conflitos, avisos };
+  }
+
   async function savePatient(G, cfg, input, who) {
     await ensureHeaders(G, cfg, 'Pacientes', PAC_HEADERS);
     const nome = String(input.nome || '').trim();
@@ -633,8 +698,9 @@
     if (fone) throw new Error(fone);
     const cpf = String(input.resp_cpf || '').replace(/\D/g, '');
     if (cpf && !cpfOk(cpf)) throw new Error('O CPF do responsável não confere. Confira os números.');
+    const end = endereco(input);
     const base = {
-      resp_cpf: cpf ? fmtCpf(cpf) : '', resp_endereco: t(input.resp_endereco), resp_fin: input.fin_mesmo === '1' ? '' : t(input.resp_fin),
+      resp_cpf: cpf ? fmtCpf(cpf) : '', resp_endereco: end.linha, resp_cep: end.cep, resp_rua: end.rua, resp_numero: end.numero, resp_compl: end.compl, resp_bairro: end.bairro, resp_cidade: end.cidade, resp_uf: end.uf, resp_fin: input.fin_mesmo === '1' ? '' : t(input.resp_fin),
       email1, email2, aceita_email: aceita ? 'sim' : '',
       nome, nascimento: input.nascimento || '', responsavel: t(input.responsavel), telefone: t(input.telefone),
       observacoes: t(input.observacoes), ativo: input.ativo === false ? 'não' : 'sim', pagamento,
@@ -1663,7 +1729,7 @@
     listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
-    REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
+    endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };
   root.LM = api;

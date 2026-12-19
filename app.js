@@ -520,7 +520,7 @@
         <select id="pfil" data-change="pfil"><option value="">Todas as formas</option>${Object.entries(LM.PAGAMENTO).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
         <label class="check" style="margin:0"><input type="checkbox" id="pinat" data-change="pfil"> Mostrar inativos</label>
         <label class="check" style="margin:0"><input type="checkbox" id="psemcpf" data-change="pfil"> Só sem CPF (${S.patients.filter(p => p.ativo !== 'não' && !p.resp_cpf).length})</label>
-        ${canFinUI() ? '<span class="sp"></span><button class="btn small" data-act="pac-cpf">Relação com CPF</button>' : ''}</div>
+        ${canFinUI() ? '<span class="sp"></span><button class="btn small" data-act="pac-imp">Importar responsáveis</button><button class="btn small" data-act="pac-cpf">Relação com CPF</button>' : ''}</div>
       <div class="card" id="plist"></div>
       <p class="fine" style="margin-top:10px">O cadastro guarda só dados administrativos. Informação clínica vai nas evoluções.</p>`);
     paintPatients();
@@ -570,7 +570,13 @@
         <label class="check"><input type="checkbox" name="fin_mesmo" value="1" data-change="fin-mesmo" ${p.resp_fin ? '' : 'checked'}> É o mesmo responsável de cima</label>
         <div class="field ${p.resp_fin ? '' : 'hidden'}" id="finnome"><label>Nome do responsável financeiro</label><input name="resp_fin" value="${esc(p.resp_fin || '')}" placeholder="Quem paga e sai na nota"></div>
         <div class="grid2"><div class="field"><label>CPF do responsável financeiro</label><input name="resp_cpf" inputmode="numeric" value="${esc(p.resp_cpf || '')}" placeholder="000.000.000-00" maxlength="14"><div class="fine">Vai pro contador emitir a nota fiscal.</div></div>
-          <div class="field"><label>Endereço (opcional)</label><input name="resp_endereco" value="${esc(p.resp_endereco || '')}" placeholder="Rua, número, bairro, cidade"></div></div>
+          <div class="field"><label>CEP (opcional)</label><div style="display:flex;gap:6px"><input name="resp_cep" inputmode="numeric" value="${esc(p.resp_cep || '')}" placeholder="00000-000" maxlength="9" autocomplete="off" data-input="cep" style="flex:1"><button type="button" class="btn small" data-act="cep">Buscar</button></div><div class="fine" id="cepmsg">Digite o CEP que o endereço aparece sozinho. Depois é só pôr o número.</div></div></div>
+        ${p.resp_endereco && !p.resp_rua ? `<input type="hidden" name="resp_endereco_antigo" value="${esc(p.resp_endereco)}"><div class="note warn" style="margin:0 0 10px">Endereço de antes: <b>${esc(p.resp_endereco)}</b>. Ele continua valendo. Pra organizar, preencha pelo CEP.</div>` : ''}
+        <div class="grid2"><div class="field"><label>Rua</label><input name="resp_rua" value="${esc(p.resp_rua || '')}" autocomplete="off"></div>
+          <div class="grid2" style="gap:8px"><div class="field"><label>Número</label><input name="resp_numero" value="${esc(p.resp_numero || '')}" placeholder="Ex.: 120 ou s/n" autocomplete="off"></div><div class="field"><label>Complemento</label><input name="resp_compl" value="${esc(p.resp_compl || '')}" placeholder="Apto, bloco, casa" autocomplete="off"></div></div></div>
+        <div class="grid3"><div class="field"><label>Bairro</label><input name="resp_bairro" value="${esc(p.resp_bairro || '')}" autocomplete="off"></div>
+          <div class="field"><label>Cidade</label><input name="resp_cidade" value="${esc(p.resp_cidade || '')}" autocomplete="off"></div>
+          <div class="field"><label>UF</label><input name="resp_uf" value="${esc(p.resp_uf || '')}" maxlength="2" placeholder="RJ" autocomplete="off" style="text-transform:uppercase"></div></div>
       </fieldset>
       <fieldset class="fs"><legend>Forma de atendimento</legend>
         <div class="field"><div class="seg">${seg('particular', 'Particular', 'paga por sessão')}${seg('plano', 'Plano de saúde', 'convênio')}${seg('pacote', 'Pacote', 'sessões fechadas')}</div></div>
@@ -615,6 +621,59 @@
     if (S.view === 'pacientes') viewPacientes();
   }
 
+  /* ---------- importar responsáveis financeiros (CSV) ---------- */
+  function impForm() {
+    S._imp = null;
+    modal('Importar responsáveis', `<p class="fine" style="margin-top:0">Escolha o arquivo .csv com os responsáveis (colunas: nome, cpf, cep, rua, numero, complemento, bairro, cidade, uf, telefone, email). Nada é gravado antes de você conferir e escolher o paciente de cada um.</p>
+      <div class="field"><input type="file" accept=".csv,.txt,text/csv" data-change="imp-file"></div><div id="impbox"></div><div id="imperr"></div>`,
+      '<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit" disabled>Importar marcados</button>', { form: 'imp' });
+  }
+  function impLinha(i) {
+    const it = S._imp[i], p = S.patients.find(x => x.id === it.pid);
+    it.m = p ? LM.mesclaResponsavel(p, it.r) : null;
+    const el = document.getElementById('impav' + i); if (!el) return;
+    el.innerHTML = !p ? '<div class="fine">Escolha o paciente.</div>'
+      : (it.m.conflitos.map(x => `<div class="fine" style="color:var(--red)">${esc(x)}</div>`).join('') + it.m.avisos.map(x => `<div class="fine">${esc(x)}</div>`).join('') || '<div class="fine" style="color:var(--green)">Tudo certo.</div>');
+    const ck = document.getElementById('impck' + i); ck.checked = !!p && !it.m.conflitos.length; ck.disabled = !p;
+    impConta();
+  }
+  function impConta() {
+    const f = document.querySelector('form[data-submit="imp"]'); if (!f || !S._imp) return;
+    const n = S._imp.filter((x, i) => document.getElementById('impck' + i).checked).length;
+    const b = f.querySelector('button[type=submit]'); b.disabled = !n; b.textContent = n ? `Importar ${n} marcado${n > 1 ? 's' : ''}` : 'Importar marcados';
+  }
+  async function impArquivo(el) {
+    const file = el.files && el.files[0]; if (!file) return;
+    const box = document.getElementById('impbox'), err = document.getElementById('imperr'); err.innerHTML = '';
+    let rows;
+    try { rows = LM.lerCsvResp(await file.text()); } catch (e) { box.innerHTML = ''; err.innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    await ensurePatients(true);
+    const ativos = S.patients.filter(p => p.ativo !== 'não');
+    S._imp = rows.map(r => ({ r, pid: (LM.achaPaciente(ativos, r) || {}).id || '' }));
+    box.innerHTML = `<div class="note info" style="margin:0 0 10px">${rows.length} responsáve${rows.length === 1 ? 'l' : 'is'} no arquivo. Confira o paciente de cada um.</div>` + S._imp.map((x, i) => `<div class="card pad" style="margin-bottom:8px">
+        <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap"><label class="check" style="margin:2px 0 0"><input type="checkbox" id="impck${i}" data-change="imp-ck"></label>
+        <div style="flex:1;min-width:200px"><b>${esc(x.r.nome)}</b><div class="fine">CPF ${esc(x.r.cpf)} · ${esc([x.r.rua, x.r.numero].filter(Boolean).join(', '))}${x.r.bairro ? ' · ' + esc(x.r.bairro) : ''}${x.r.cidade ? ' · ' + esc(x.r.cidade) + '/' + esc(x.r.uf) : ''}</div><div class="fine">${esc(x.r.telefone || '')}${x.r.email ? ' · ' + esc(x.r.email) : ''}</div></div>
+        <select data-change="imp-pac" data-i="${i}" style="min-width:220px"><option value="">Escolha o paciente</option>${ativos.map(p => `<option value="${esc(p.id)}" ${p.id === x.pid ? 'selected' : ''}>${esc(p.nome)}${p.responsavel ? ' (' + esc(p.responsavel) + ')' : ''}</option>`).join('')}</select></div>
+        <div id="impav${i}" style="margin:6px 0 0 30px"></div></div>`).join('');
+    S._imp.forEach((x, i) => impLinha(i));
+  }
+  async function submitImp(f) {
+    const err = document.getElementById('imperr'), sel = (S._imp || []).map((x, i) => ({ x, i })).filter(o => document.getElementById('impck' + o.i).checked && o.x.m);
+    const dup = sel.map(o => o.x.pid).filter((v, k, a) => a.indexOf(v) !== k);
+    if (dup.length) { const p = S.patients.find(x => x.id === dup[0]); err.innerHTML = `<div class="note bad">Dois responsáveis marcados pro mesmo paciente (${esc(p ? p.nome : '')}). Cada paciente tem um responsável financeiro: desmarque um.</div>`; return; }
+    const b = f.querySelector('button[type=submit]'); b.disabled = true;
+    const ok = [], falhou = [];
+    for (const o of sel) {
+      err.innerHTML = `<div class="note info"><span class="spin"></span> Gravando ${ok.length + falhou.length + 1} de ${sel.length}...</div>`;
+      const p = S.patients.find(x => x.id === o.x.pid);
+      try { await LM.savePatient(S.G, cfg, LM.mesclaResponsavel(p, o.x.r).input, S.user.email); ok.push(p.nome); document.getElementById('impck' + o.i).checked = false; document.getElementById('impck' + o.i).disabled = true; document.getElementById('impav' + o.i).innerHTML = '<div class="fine" style="color:var(--green)">Gravado.</div>'; }
+      catch (e) { falhou.push(p.nome + ': ' + e.message); }
+    }
+    await ensurePatients(true);
+    err.innerHTML = (ok.length ? `<div class="note ok">${ok.length} cadastro${ok.length > 1 ? 's' : ''} atualizado${ok.length > 1 ? 's' : ''}.</div>` : '') + (falhou.length ? `<div class="note bad">Não gravou: ${falhou.map(esc).join(' · ')}</div>` : '');
+    impConta();
+    if (S.view === 'pacientes') paintPatients();
+  }
   async function delPac(el) {
     const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
     const err = document.getElementById('pacerr');
@@ -776,6 +835,21 @@
     if (l.pagas && l.pagas.length) { setTimeout(() => toast(`Atenção: ${l.pagas.length === 1 ? 'essa sessão já estava paga' : l.pagas.length + ' sessões já estavam pagas'} (${brl(l.pagas.reduce((n, r) => n + r.valor, 0))}). O pagamento continua lançado: use como crédito pra outra sessão ou exclua no cadastro do paciente se for devolver.`, true), 300); return true; }
     if (l.removidas && l.removidas.length) { setTimeout(() => toast('Sessão cancelada. A cobrança em aberto dela foi retirada.'), 300); return true; }
     return false;
+  }
+  /* CEP -> rua, bairro, cidade e UF pelo ViaCEP (gratuito). Não apaga o que a pessoa já digitou no número/complemento. */
+  async function cepBusca(f) {
+    if (!f || !f.resp_cep) return;
+    const el = f.resp_cep, msg = document.getElementById('cepmsg'), d = el.value.replace(/\D/g, '');
+    el.dataset.ultimo = d;
+    if (msg) { msg.className = 'fine'; msg.style.color = ''; msg.textContent = 'Buscando o CEP...'; }
+    try {
+      const r = await LM.buscaCep(d);
+      if (el.value.replace(/\D/g, '') !== d) return;
+      f.resp_rua.value = r.rua; f.resp_bairro.value = r.bairro; f.resp_cidade.value = r.cidade; f.resp_uf.value = r.uf;
+      if (r.compl && !f.resp_compl.value) f.resp_compl.value = r.compl;
+      if (msg) { msg.textContent = r.rua ? 'Endereço encontrado. Agora coloque o número.' : 'Esse CEP é da cidade toda: preencha a rua e o bairro.'; }
+      (r.rua ? f.resp_numero : f.resp_rua).focus();
+    } catch (e) { if (msg) { msg.className = 'fine'; msg.style.color = 'var(--red)'; msg.textContent = e.message; } }
   }
   async function payOpen(el) {
     await ensurePatients();
@@ -1767,6 +1841,8 @@
     'pay-open': el => payOpen(el),
     'ther-swap': el => therSwap(Number(el.dataset.i)),
     'evo-cobrar': el => evoCobrar(Number(el.dataset.i)),
+    cep: el => cepBusca(el.closest('form')),
+    'pac-imp': () => impForm(),
     contador: () => contadorForm(),
     'pac-cpf': () => pacCpfCsv(),
     'ver-senha': el => { const i = el.parentNode.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; el.textContent = i.type === 'password' ? 'Mostrar' : 'Esconder'; },
@@ -1888,6 +1964,9 @@
       if (k) room.value = k;
     },
     'serv-set': el => servSet(el),
+    'imp-file': el => impArquivo(el).catch(e => toast(e.message, true)),
+    'imp-pac': el => { S._imp[Number(el.dataset.i)].pid = el.value; impLinha(Number(el.dataset.i)); },
+    'imp-ck': () => impConta(),
     'fin-mesmo': el => { const w = document.getElementById('finnome'); w.classList.toggle('hidden', el.checked); if (el.checked) w.querySelector('input').value = ''; },
     patsel: el => {
       const p = S.patients.find(x => x.id === el.value), box = document.getElementById('patinfo');
@@ -1919,13 +1998,14 @@
       if (q && vis.length === 1) { sel.value = vis[0].value; CHANGES.patsel(sel); }
     },
     psearch: () => paintPatients(),
+    cep: el => { const d = el.value.replace(/\D/g, ''); if (d.length > 5) el.value = d.slice(0, 5) + '-' + d.slice(5, 8); if (d.length === 8 && el.dataset.ultimo !== d) cepBusca(el.form); },
     ansearch: el => { document.getElementById('anlist').innerHTML = anamRows(S.evo.list.filter(e => e.tipo === 'anamnese').sort((a, b) => b.criado_em.localeCompare(a.criado_em)), S.evo.list.filter(e => e.tipo === 'complemento'), el.value); },
     evsearch: el => {
       const regs = S.evo.list.filter(e => e.tipo === 'registro').sort((a, b) => (b.data_atendimento + b.inicio).localeCompare(a.data_atendimento + a.inicio));
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);
     }
   };
-  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep, troca: submitTroca, contador: submitContador };
+  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep, troca: submitTroca, contador: submitContador, imp: submitImp };
 
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');
