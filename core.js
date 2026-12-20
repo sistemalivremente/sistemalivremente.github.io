@@ -1199,6 +1199,48 @@
     return { st: pronto ? 'enviado' : 'gerando', em: p.anam_pedido, link: pronto ? p.anam_link : '', email: String(p.anam_enviado || '').startsWith('sem-email') ? '' : p.anam_enviado };
   }
   const ANAM_VALIDADE = 15 * DAY;
+  /* Anamnese que a família preencheu fora do sistema (formulário antigo, papel, PDF, foto): o texto é colado,
+     vira perguntas e respostas sem reescrever nada, e entra como anamnese do responsável (dá pra encaminhar igual). */
+  function lerAnamTexto(texto) {
+    const blocos = String(texto || '').replace(/\r/g, '').split(/\n\s*\n/).map(b => b.split('\n').map(l => l.trim()).filter(Boolean)).filter(b => b.length);
+    const maiusc = l => /[A-ZÀ-Ý]/.test(l) && l === l.toUpperCase() && !/[?]$/.test(l);
+    const itens = []; let secao = '', preenchido = '';
+    const dataBr = s => { const m = String(s).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+    blocos.forEach((b, i) => {
+      let ls = b.slice();
+      while (ls.length && (maiusc(ls[0]) || /^preenchid[ao] em/i.test(ls[0]))) {
+        if (/^preenchid[ao] em/i.test(ls[0])) preenchido = dataBr(ls[0]) || preenchido;
+        else if (itens.length || i > 0 || ls.length === 1 || !/anamnese|terapias/i.test(ls[0])) secao = ls[0];
+        ls.shift();
+      }
+      if (!ls.length) return;
+      if (i === blocos.length - 1 && ls.length === 1 && /^informa[çc][õo]es destinadas/i.test(ls[0])) return;
+      if (ls.length === 1 && !/[?]$/.test(ls[0]) && itens.length) { const u = itens[itens.length - 1]; u.r = (u.r ? u.r + '\n' : '') + ls[0]; return; }
+      itens.push({ s: secao, p: ls[0], r: ls.slice(1).join('\n') });
+    });
+    return { itens, preenchido };
+  }
+  async function lancaAnamneseResp(G, cfg, patient, input, who, staff) {
+    if (!canManage(cfg, staff, who)) throw new Error('Só administradores podem lançar anamnese do responsável.');
+    const { itens, preenchido } = lerAnamTexto(input.texto);
+    const respondidas = itens.filter(x => String(x.r).trim()).length;
+    if (respondidas < 3) throw new Error('Não achei as perguntas e respostas no texto. Cole a anamnese inteira, com uma linha em branco entre uma pergunta e outra.');
+    const data = input.preenchido_em || preenchido;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '')) throw new Error('Informe em que dia a família preencheu.');
+    if (data > today()) throw new Error('A data de preenchimento não pode ser no futuro.');
+    if (!cfg.ANAM_ID) cfg.ANAM_ID = (await getClinicInfo(G, cfg)).anamId || '';
+    if (!cfg.ANAM_ID) throw new Error('A planilha das anamneses ainda não existe. Peça para a conta da clínica entrar no sistema uma vez.');
+    const fontes = { antigo: 'formulário antigo', papel: 'ficha de papel', pdf: 'PDF', foto: 'foto' };
+    const respondido = data + 'T12:00:00.000Z';
+    const d = { formato: 'texto', itens, fonte: fontes[input.fonte] || 'formulário antigo', lancado_por: who, lancado_em: new Date(Date.now()).toISOString() };
+    await G.appendValues(cfg.ANAM_ID, `Anamneses!A:${ANR_COL}`, [toRow(ANR_HEADERS, { id: uuid(), paciente_id: patient.id, paciente_nome: patient.nome, nascimento: patient.nascimento || '', pedido_em: '', respondido_em: respondido, dados: JSON.stringify(d), encaminhado: '[]' })]);
+    const cur = toObj(PAC_HEADERS, (await G.getValues(cfg.SHEET_ID, `Pacientes!A${patient._row}:${PAC_COL}${patient._row}`))[0] || []);
+    if (cur.id === patient.id && !(Date.parse(cur.anam_respondida || '') >= Date.parse(respondido))) {
+      await ensureHeaders(G, cfg, 'Pacientes', PAC_HEADERS);
+      await G.updateValues(cfg.SHEET_ID, `Pacientes!${pacCol('anam_respondida')}${patient._row}`, [[respondido]]);
+    }
+    return { itens: itens.length, respondidas, data };
+  }
   async function listAnamResponses(G, cfg, patientId) {
     if (!cfg.ANAM_ID) cfg.ANAM_ID = (await getClinicInfo(G, cfg)).anamId || '';
     if (!cfg.ANAM_ID) return [];
@@ -1759,7 +1801,7 @@
     patientLabel, defaultRoomFor, makeGoogle, listStaff, detectRole, canManage, isOwner, saveStaff, deactivateStaff, changeStaffEmail, syncAccess, setupClinic,
     listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
-    requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
+    lerAnamTexto, lancaAnamneseResp, requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
     atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };

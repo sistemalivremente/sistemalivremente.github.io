@@ -1171,6 +1171,7 @@
       if (wa) b.push(`<a class="btn small" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>`);
     }
     b.push(`<button type="button" class="btn small" data-act="anam-req" data-id="${esc(p.id)}">${s.st === 'nenhum' ? 'Enviar anamnese' : 'Enviar de novo'}</button>`);
+    if (isAdmin()) b.push(`<button type="button" class="btn small" data-act="anam-lanca" data-id="${esc(p.id)}">Lançar de papel ou arquivo</button>`);
     el.innerHTML = st + `<div class="acts2" style="display:flex;gap:8px;flex-wrap:wrap">${b.join('')}</div>`;
     if (s.st === 'gerando' && !p._poll) { p._poll = 1; setTimeout(() => refreshAnamBox(p.id, 0), 4000); }
   }
@@ -1194,6 +1195,42 @@
     pingMail('');
     paintAnamBox(p);
   }
+  /* Anamnese que a família preencheu fora do link (formulário antigo, papel, PDF, foto): cola o texto e confere. */
+  function anamLanca(id) {
+    const p = S.patients.find(x => x.id === id); if (!p) return;
+    S._anLanca = p;
+    modal('Lançar anamnese do responsável', `<div class="ptbox"><b>${esc(p.nome)}</b><span>Use quando a família preencheu fora do link: formulário antigo, papel, PDF ou foto.</span></div>
+      <div class="grid2"><div class="field"><label>De onde veio</label><select name="fonte"><option value="antigo">Formulário antigo</option><option value="papel">Ficha de papel</option><option value="pdf">PDF</option><option value="foto">Foto</option></select></div>
+        <div class="field"><label>Preenchida em</label><input type="date" name="preenchido_em" max="${LM.today()}"></div></div>
+      <div class="field"><label>Texto da anamnese</label><textarea name="texto" rows="12" data-input="anam-txt" placeholder="Cole aqui o texto inteiro: cada pergunta numa linha, a resposta embaixo e uma linha em branco antes da próxima pergunta."></textarea>
+        <div class="fine">Papel, PDF ou foto: peça ao Claude pra passar a limpo nesse formato e cole aqui. O original continua guardado na pasta da clínica.</div></div>
+      <div id="anprev"></div><div id="anerr"></div>`,
+      '<button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit" disabled>Lançar anamnese</button>', { form: 'anamlanca', wide: true });
+  }
+  function anamPrev(el) {
+    const f = el.form, p = S._anLanca, box = document.getElementById('anprev'); if (!f || !p || !box) return;
+    const r = LM.lerAnamTexto(el.value), resp = r.itens.filter(x => String(x.r).trim()).length;
+    if (r.preenchido && !f.preenchido_em.value) f.preenchido_em.value = r.preenchido;
+    const n = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const partes = n(p.nome).split(/\s+/).filter(x => x.length > 2), txt = n(el.value);
+    const nomeOk = !partes.length || partes.filter(x => txt.includes(x)).length >= Math.min(2, partes.length);
+    f.querySelector('button[type=submit]').disabled = resp < 3;
+    box.innerHTML = !el.value.trim() ? '' : (resp < 3 ? '<div class="note warn">Ainda não achei perguntas e respostas. Deixe uma linha em branco entre uma pergunta e outra.</div>'
+      : `<div class="note ${nomeOk ? 'ok' : 'warn'}">${r.itens.length} perguntas, ${resp} com resposta.${r.preenchido ? ' Preenchida em ' + br(r.preenchido) + '.' : ''}${nomeOk ? '' : ` <b>O nome de ${esc(p.nome.split(' ')[0])} não aparece no texto. Confira se é a anamnese certa.</b>`}</div>
+        <details style="margin:0 0 10px"><summary class="fine" style="cursor:pointer">Ver como vai ficar</summary>${anamBody({ formato: 'texto', itens: r.itens, fonte: f.fonte.options[f.fonte.selectedIndex].text.toLowerCase() })}</details>`);
+  }
+  async function submitAnamLanca(f) {
+    const p = S._anLanca; if (!p) return;
+    const d = Object.fromEntries(new FormData(f)), btn = f.querySelector('button[type=submit]');
+    const ja = await LM.listAnamResponses(S.G, cfg, p.id).catch(() => []);
+    if (ja.length && !confirm(`${p.nome} já tem ${ja.length === 1 ? 'uma anamnese do responsável' : ja.length + ' anamneses do responsável'} no sistema. Lançar mais esta?`)) return;
+    btn.disabled = true;
+    try { await LM.lancaAnamneseResp(S.G, cfg, p, d, S.user.email, S.role.staff); }
+    catch (e) { btn.disabled = false; document.getElementById('anerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal(); toast('Anamnese lançada. Agora é só encaminhar.');
+    await ensurePatients(true);
+    anamResponses(p.id).catch(fail);
+  }
   async function anamResponses(id) {
     const p = S.patients.find(x => x.id === id); if (!p) return;
     const list = await LM.listAnamResponses(S.G, cfg, id);
@@ -1201,7 +1238,7 @@
     S._anamResp = list[0];
     const r = list[0];
     const enc = r.enc.length ? `<div class="note info">Encaminhada para: ${r.enc.map(x => `<b>${esc(x.nome)}</b> (${br(String(x.em).slice(0, 10))})`).join(', ')}</div>` : '';
-    modal(esc(p.nome), `<div class="ptbox"><b>${esc(p.nome)}</b><span>Nascimento: ${p.nascimento ? br(p.nascimento) + ' (' + age(p.nascimento) + ')' : 'não informado'}</span><span>Preenchida pelo responsável em ${when2(r.respondido_em)}</span></div>${enc}${anamBody(r.d)}`,
+    modal(esc(p.nome), `<div class="ptbox"><b>${esc(p.nome)}</b><span>Nascimento: ${p.nascimento ? br(p.nascimento) + ' (' + age(p.nascimento) + ')' : 'não informado'}</span><span>Preenchida pelo responsável em ${r.d.formato === 'texto' ? br(String(r.respondido_em).slice(0, 10)) + ' (' + esc(r.d.fonte || 'outro formulário') + ')' : when2(r.respondido_em)}</span></div>${enc}${anamBody(r.d)}`,
       `<button class="btn" data-act="anam-resp-pdf">PDF / Imprimir</button><span class="sp"></span><button class="btn" data-act="close">Fechar</button><button class="btn primary" data-act="anam-fwd">Encaminhar</button>`, { wide: true, sub: 'Anamnese do responsável' });
   }
   function anamForward() {
@@ -1761,6 +1798,10 @@
   }
   function anamBody(d) {
     const D = window.LMDocs, V = window.LM_ANAM.valor;
+    if (d.formato === 'texto' && Array.isArray(d.itens)) {
+      const grupos = []; d.itens.forEach(x => { const g = grupos[grupos.length - 1]; if (g && g.s === x.s) g.l.push(x); else grupos.push({ s: x.s, l: [x] }); });
+      return `<div class="note info">Copiada de ${esc(d.fonte || 'outro formulário')}, com as palavras da família.</div>` + grupos.map(g => `<div class="evo-block">${g.s ? `<h5>${esc(g.s.charAt(0) + g.s.slice(1).toLowerCase())}</h5>` : ''}${g.l.map(x => `<p><b>${esc(x.p)}</b><br>${x.r ? esc(x.r).replace(/\n/g, '<br>') : '<span class="muted">Não informado</span>'}</p>`).join('')}</div>`).join('');
+    }
     return D.ANAM.concat([D.DIA]).map(sec => {
       const rows = sec.f.filter(([k]) => V(d[k]));
       const marcos = (sec.marcos || []).map((m, i) => [m, (d.marcos || [])[i] || {}]).filter(([, r]) => r.idade || r.obs);
@@ -1878,6 +1919,7 @@
     'rep-doc': el => repDoc(Number(el.dataset.i)),
     'fin-csv': () => finCsv(),
     'rep-det': el => document.getElementById('repdet' + el.dataset.i).classList.toggle('hidden'),
+    'anam-lanca': el => anamLanca(el.dataset.id),
     'anam-req': el => anamRequest(el),
     'anam-resp': el => anamResponses(el.dataset.id),
     'anam-fwd': () => anamForward(),
@@ -2003,6 +2045,7 @@
       Array.from(sel.options).forEach(o => { if (!o.value) return; o.hidden = !!q && !o.text.toLowerCase().includes(q); if (!o.hidden) vis.push(o); });
       if (q && vis.length === 1) { sel.value = vis[0].value; CHANGES.patsel(sel); }
     },
+    'anam-txt': el => anamPrev(el),
     psearch: () => paintPatients(),
     cep: el => { const d = el.value.replace(/\D/g, ''); if (d.length > 5) el.value = d.slice(0, 5) + '-' + d.slice(5, 8); if (d.length === 8 && el.dataset.ultimo !== d) cepBusca(el.form); },
     ansearch: el => { document.getElementById('anlist').innerHTML = anamRows(S.evo.list.filter(e => e.tipo === 'anamnese').sort((a, b) => b.criado_em.localeCompare(a.criado_em)), S.evo.list.filter(e => e.tipo === 'complemento'), el.value); },
@@ -2011,7 +2054,7 @@
       document.getElementById('evlist').innerHTML = evoTable(regs, S.evo.list.filter(e => e.tipo === 'complemento'), el.value);
     }
   };
-  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep, troca: submitTroca, contador: submitContador, imp: submitImp };
+  const SUBMITS = { appt: submitAppt, pac: submitPac, staff: submitStaff, evo: submitEvo, clinic: submitClinic, export: submitExport, anam: submitAnam, fwd: submitForward, pay: submitPay, payok: submitPayOk, swap: submitSwap, hist: submitHist, fincfg: submitFinCfg, rep: submitRep, troca: submitTroca, contador: submitContador, imp: submitImp, anamlanca: submitAnamLanca };
 
   document.addEventListener('click', async e => {
     const el = e.target.closest('[data-act]');

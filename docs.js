@@ -164,8 +164,14 @@
     let h = blank
       ? patientBox([['Nome da criança', '<div class="blank" style="width:150pt"></div>', true], ['Data de nascimento / idade', '<div class="blank" style="width:110pt"></div>', true], ['Data', '..../..../........', true]])
       : d.origem === window.LM_ANAM.ORIGEM_RESP
-        ? patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Respondida em', br(rec.data_atendimento)], ['Preenchida por', 'Responsável, pelo link da clínica'], ['Encaminhada para', prof.nome]])
+        ? patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Respondida em', br(rec.data_atendimento)], ['Preenchida por', d.formato === 'texto' ? 'Responsável (' + (d.fonte || 'outro formulário') + ')' : 'Responsável, pelo link da clínica'], ['Encaminhada para', prof.nome]])
         : patientBox([['Paciente', rec.paciente_nome], ['Nascimento', rec.nascimento ? `${br(rec.nascimento)} (${age(rec.nascimento, rec.data_atendimento)})` : ''], ['Data da anamnese', br(rec.data_atendimento)], ['Profissional', prof.nome], ['Área', d.area ? (AREAS[d.area] || [d.area])[0] : (prof.especialidade || '')]]);
+    if (!blank && d.formato === 'texto' && Array.isArray(d.itens)) {
+      let sec = null;
+      d.itens.forEach(x => { if (x.s !== sec) { sec = x.s; if (sec) h += `<h3>${esc(sec.charAt(0) + sec.slice(1).toLowerCase())}</h3>`; } h += qa(x.p, x.r); });
+      h += `<p style="font-size:8.5pt;color:#5d6a7b;margin-top:10pt">Respostas da família copiadas de ${esc(d.fonte || 'outro formulário')}, sem alteração.</p>`;
+      return { title: 'Anamnese preenchida pelo responsável', file: `Anamnese_responsavel_${slug(rec.paciente_nome)}_${rec.data_atendimento}`, body: h, prof: null, clinic, responsavel: false, blank: false, noSign: true };
+    }
     h += '<h2>Parte geral</h2>';
     const secs = !blank && Object.keys(d).some(k => k.startsWith('dia_') && valor(d[k])) ? ANAM.concat([DIA]) : ANAM;
     secs.forEach(sec => {
