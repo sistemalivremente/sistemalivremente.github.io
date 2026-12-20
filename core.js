@@ -729,7 +729,38 @@
     }
     const rec = Object.assign({}, curObj, base, { atualizado_em: now });
     await G.updateValues(cfg.SHEET_ID, range, [toRow(PAC_HEADERS, rec)]);
+    if (input.acertaAgenda || rec.nome !== curObj.nome || rec.nascimento !== curObj.nascimento) {
+      try { rec._agenda = await atualizaAgendaPaciente(G, cfg, rec); } catch (e) { rec._agenda = { erro: e.message }; }
+    }
     return rec;
+  }
+
+  /* Nome e nascimento vão copiados pra cada sessão (a terapeuta não lê o cadastro). Quando o cadastro muda,
+     acerta as sessões da sala e as cópias na agenda de quem atende. Só mexe no que está diferente, então pode rodar de novo. */
+  async function atualizaAgendaPaciente(G, cfg, p) {
+    const from = localISO(Date.now() - 800 * DAY), to = localISO(Date.now() + 800 * DAY);
+    const nasc = p.nascimento || '', r = { sessoes: 0, falhas: 0 };
+    for (const room of ROOMS) {
+      const evs = await G.listEvents(cfg.ROOMS[room.key], from, to, { privateExtendedProperty: 'patientId=' + p.id });
+      for (const e of evs.filter(x => x.status !== 'cancelled' && x.start && x.start.dateTime)) {
+        const pr = propsOf(e);
+        if (pr.patientName === p.nome && (pr.nasc || '') === nasc && pr.nascOk === '1') continue;
+        r.sessoes++;
+        const antigo = pr.patientName || '', resumo = String(e.summary || '');
+        const sum = antigo && antigo !== p.nome && resumo.startsWith(antigo) ? p.nome + resumo.slice(antigo.length) : null;
+        let ther = []; try { ther = JSON.parse(pr.ther || '[]'); } catch (x) { /* segue */ }
+        let ok = true;
+        for (const t of ther.filter(x => x && x.c)) {
+          try {
+            await G.patchEvent(t.c, e.id, Object.assign({ extendedProperties: { private: { patientName: p.nome, nascimento: nasc } } }, antigo !== p.nome ? { summary: patientLabel(p.nome) } : {}));
+          } catch (x) { if (!/404|410|not ?found|deleted/i.test(String(x && x.message))) ok = false; }
+        }
+        try { await G.patchEvent(cfg.ROOMS[room.key], e.id, Object.assign({ extendedProperties: { private: { patientName: p.nome, nasc, nascOk: ok ? '1' : '' } } }, sum ? { summary: sum } : {})); }
+        catch (x) { ok = false; }
+        if (!ok) r.falhas++;
+      }
+    }
+    return r;
   }
 
   /* Histórico do paciente: sessões na agenda e evoluções. Só administrador consegue ver as evoluções de todos. */
@@ -1729,7 +1760,7 @@
     listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
-    endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
+    atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };
   root.LM = api;

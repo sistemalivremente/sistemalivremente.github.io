@@ -613,10 +613,16 @@
   async function submitPac(f) {
     const d = Object.fromEntries(new FormData(f));
     const input = Object.assign({}, d, { _row: Number(d._row) || 0 });
-    if (d.id) input.ativo = d.ativo === '1';
-    try { await LM.savePatient(S.G, cfg, input, S.user.email); }
-    catch (e) { document.getElementById('pacerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
-    closeModal(); toast('Paciente salvo.');
+    if (d.id) { input.ativo = d.ativo === '1'; input.acertaAgenda = true; }
+    const btn = f.querySelector('button[type=submit]'), txt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = d.id ? 'Salvando e acertando a agenda...' : 'Salvando...'; }
+    let rec;
+    try { rec = await LM.savePatient(S.G, cfg, input, S.user.email); }
+    catch (e) { if (btn) { btn.disabled = false; btn.textContent = txt; } document.getElementById('pacerr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+    closeModal();
+    const ag = rec._agenda;
+    if (ag && (ag.erro || ag.falhas)) toast('Paciente salvo, mas não consegui acertar todas as sessões na agenda. Abra e salve de novo daqui a pouco.', true);
+    else toast(ag && ag.sessoes ? `Paciente salvo. ${ag.sessoes} ${ag.sessoes === 1 ? 'sessão atualizada' : 'sessões atualizadas'} na agenda.` : 'Paciente salvo.');
     await ensurePatients(true);
     if (S.view === 'pacientes') viewPacientes();
   }
