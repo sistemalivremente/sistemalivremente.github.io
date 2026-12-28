@@ -29,6 +29,7 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente Terapias</b><span>Ficha de cadastro</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
 <script src="robo-id.js?v=3.1"></script>
+<script src="ponte.js?v=3.2"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', C = Q.get('c') || '';
@@ -44,7 +45,7 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
   function preenche(f, d) { Object.keys(d).forEach(function (k) { var el = f.elements[k]; if (!el || el.length) return; if (el.type === 'checkbox') el.checked = d[k] === '1'; else el.value = d[k] == null ? '' : d[k]; }); }
   function cpfOk(s) { var d = String(s || '').replace(/\D/g, ''); if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false; for (var t = 9; t < 11; t++) { var soma = 0; for (var i = 0; i < t; i++) soma += +d[i] * (t + 1 - i); if ((soma * 10) % 11 % 10 !== +d[t]) return false; } return true; }
   function campo(id, lbl, tipo, extra, req) { return '<div class="q"><label for="f_' + id + '">' + lbl + (req ? ' <span class="req">*</span>' : '') + '</label><input type="' + tipo + '" id="f_' + id + '" name="' + id + '" ' + (extra || '') + '></div>'; }
-  fetch(BASE + '?a=cad_info&c=' + encodeURIComponent(C), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+  LM_PEDE(BASE, { a: 'cad_info', c: C }).then(function (d) {
     if (!d.ok) { if (d.feita) apaga(); msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.', d.feita); return; }
     var p = d.paciente, k = d.clinica || {};
     m.innerHTML = '<div class="card"><h2>Olá! Esta é a ficha de cadastro de ' + esc(String(p.nome || 'seu filho(a)').split(' ')[0]) + '.</h2>' +
@@ -97,8 +98,8 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
         : (d0.aceita_email && !d0.email1 && !d0.email2) ? 'um e-mail (você marcou que quer receber por e-mail)' : !d0.lgpd ? 'a confirmação no fim da página' : '');
       if (falta) { res.innerHTML = '<p class="err">Falta preencher ' + esc(falta) + '.</p>'; return; }
       g.disabled = true; g.textContent = 'Enviando...'; res.innerHTML = '';
-      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'cad', c: C, dados: d0 }) })
-        .then(function (r) { return r.json(); }).then(function (r) {
+      LM_PEDE(BASE, { a: 'cad', c: C, dados: d0 }, true)
+        .then(function (r) {
           if (r.ok) { apaga(); msg('Ficha enviada', 'Obrigado! A clínica vai conferir e atualizar o cadastro. Pode fechar esta página.', true); return; }
           if (r.feita || /vencido|inválido|trocado/i.test(r.titulo || '')) { msg(r.titulo, r.msg, r.feita); return; }
           g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não foi enviado. Tente de novo.') + '</p>';

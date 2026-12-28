@@ -21,6 +21,7 @@ textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;p
 </style></head><body>
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b id="cn">Espaço LivreMente Terapias</b><span>Confirmação de sessão</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
+<script src="ponte.js?v=3.2"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || '', T = Q.get('t') || '', A = Q.get('r') || 'confirmar';
@@ -36,11 +37,9 @@ textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;p
   var m = document.getElementById('m');
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function msg(t, p) { m.innerHTML = '<div class="card"><div class="done"><b>' + esc(t) + '</b><p>' + esc(p) + '</p></div></div>'; }
-  function chamar(qs) {
-    return fetch(BASE + '?' + qs, { cache: 'no-store' }).then(function (r) { return r.json(); });
-  }
+  function chamar(q) { return LM_PEDE(BASE, q); }
   if (!BASE || !T) { msg('Link incompleto', 'Use o botão do e-mail mais recente ou fale com a clínica.'); return; }
-  chamar('a=info&t=' + encodeURIComponent(T)).then(function (d) {
+  chamar({ a: 'info', t: T }).then(function (d) {
     if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
     var c = d.clinica, s = d.sessao;
     document.getElementById('cn').textContent = c.nome;
@@ -64,7 +63,7 @@ textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;p
     [].forEach.call(document.querySelectorAll('.tab'), function (b) { b.onclick = function () { show(b.dataset.a); }; });
     document.getElementById('go').onclick = function () {
       var g = this; g.disabled = true; g.textContent = 'Enviando...';
-      chamar('a=resp&t=' + encodeURIComponent(T) + '&r=' + A + '&obs=' + encodeURIComponent(document.getElementById('obs').value.slice(0, 500))).then(function (r) {
+      chamar({ a: 'resp', t: T, r: A, obs: document.getElementById('obs').value.slice(0, 500) }).then(function (r) {
         document.getElementById('acao').innerHTML = '<div class="done ' + (r.ok ? 'ok' : 'bad') + '"><b>' + esc(r.titulo) + '</b><p>' + esc(r.msg) + '</p></div>';
       }).catch(function () {
         g.disabled = false; show(A);

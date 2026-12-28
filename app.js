@@ -12,7 +12,15 @@
   /* link de evolução pendente (mandado pro terapeuta): ?evo=<id da sessão> */
   function readEvoLink() { try { const q = new URLSearchParams(location.search); const v = q.get('evo'); if (v) { S.evoLink = v; history.replaceState(null, '', location.pathname); } } catch (e) { /* segue */ } }
   readEvoLink();
-  let token = null, tokenExp = 0, scopes = '', hint = '';
+  let token = null, tokenExp = 0, scopes = '', hint = '', tipo = '';
+  /* Sessão desta aba: atualizar a página não pede login de novo. Some ao fechar a aba ou clicar em Sair. */
+  const SES = 'lm_sessao';
+  function guardaSessao() {
+    if (!token || !S.user) return;
+    try { sessionStorage.setItem(SES, JSON.stringify({ token, exp: tokenExp, tipo, email: S.user.email, nome: S.user.name, data: S.date })); } catch (e) { /* sem storage */ }
+  }
+  function leSessao() { try { const x = JSON.parse(sessionStorage.getItem(SES) || 'null'); return x && x.token && x.email && x.tipo ? x : null; } catch (e) { return null; } }
+  function apagaSessao() { try { sessionStorage.removeItem(SES); } catch (e) { /* sem storage */ } }
 
   /* ---------- utilidades ---------- */
   const VER = window.LM_VERSAO || { numero: '?', data: '' };
@@ -94,6 +102,7 @@
         callback: r => {
           if (r.error) return reject(new Error(r.error === 'access_denied' ? 'Acesso negado. Se o e-mail estiver certo, peça ao administrador para liberar sua conta.' : (r.error_description || r.error)));
           token = r.access_token; tokenExp = Date.now() + (Number(r.expires_in || 3600) - 90) * 1000;
+          guardaSessao();
           resolve(token);
         },
         error_callback: e => reject(new Error(e && e.type === 'popup_closed' ? 'A janela de login foi fechada.' : 'Não foi possível entrar (' + ((e && e.type) || 'erro') + '). Libere pop-ups para este site e tente de novo.'))
@@ -108,24 +117,57 @@
   }
 
   async function login(kind) {
-    scopes = kind === 'staff' ? STAFF_SCOPES : THER_SCOPES;
+    tipo = kind; scopes = kind === 'staff' ? STAFF_SCOPES : THER_SCOPES; hint = '';
     try {
       await requestToken('select_account');
-      busy('Entrando...');
-      S.G = LM.makeGoogle(getToken);
-      const info = await S.G.userinfo();
-      S.user = { email: info.email, name: info.name || info.email };
-      hint = info.email;
-      readEvoLink();
-      S.role = await LM.detectRole(S.G, cfg, info.email);
-      if (S.role.mode === 'terapeuta' && !S.role.person.nome) S.role.person.nome = S.user.name;
-      route();
-    } catch (e) { renderLogin(e.message); }
+      history.replaceState(null, '');
+      await entra('Entrando...');
+    } catch (e) { apagaSessao(); renderLogin(e.message); }
+  }
+  /* Com o token na mão: confere quem é e o que pode ver (sempre de novo, direto no Google). */
+  async function entra(txt) {
+    busy(txt);
+    S.G = LM.makeGoogle(getToken);
+    const info = await S.G.userinfo();
+    S.user = { email: info.email, name: info.name || info.email };
+    hint = info.email;
+    readEvoLink();
+    S.role = await LM.detectRole(S.G, cfg, info.email);
+    if (S.role.mode === 'terapeuta' && !S.role.person.nome) S.role.person.nome = S.user.name;
+    guardaSessao();
+    route();
+  }
+  function prepara(x) {
+    tipo = x.tipo; scopes = tipo === 'staff' ? STAFF_SCOPES : THER_SCOPES; hint = x.email;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(x.data || '')) S.date = x.data;
+  }
+  /* Ao abrir a página: se a sessão da aba ainda vale, entra direto. */
+  async function retoma() {
+    const x = leSessao();
+    if (!x) return renderLogin();
+    prepara(x);
+    if (Date.now() >= x.exp) return renderLogin();
+    token = x.token; tokenExp = x.exp;
+    try { await entra('Voltando pra onde você estava...'); }
+    catch (e) {
+      const cai = e && e.session;
+      token = null; tokenExp = 0; S.user = null; S.role = null;
+      if (cai) { try { x.exp = 0; sessionStorage.setItem(SES, JSON.stringify(x)); } catch (er) { /* sem storage */ } }
+      renderLogin(cai ? '' : 'Não consegui carregar agora. Confira a internet e atualize a página. Seu login continua guardado.');
+    }
+  }
+  /* Passou 1 hora: o Google exige um toque, mas sem escolher conta de novo. */
+  async function continua() {
+    const x = leSessao(); if (!x) return renderLogin();
+    prepara(x);
+    try { await requestToken(''); await entra('Entrando...'); }
+    catch (e) { renderLogin(e.message); }
   }
 
   function logout() {
     try { if (token && window.google) google.accounts.oauth2.revoke(token, () => {}); } catch (e) { /* segue */ }
-    token = null; tokenExp = 0; S.user = null; S.role = null; S.G = null; S.patients = null; S.evo = null; S.badge = 0;
+    apagaSessao(); try { history.replaceState(null, ''); } catch (e) { /* segue */ }
+    token = null; tokenExp = 0; hint = ''; S.date = LM.today(); S.view = ''; S.user = null; S.role = null; S.G = null; S.patients = null; S.evo = null; S.badge = 0;
     const b = document.getElementById('expired'); if (b) b.remove();
     closeModal(); renderLogin();
   }
@@ -134,13 +176,15 @@
   function busy(msg) { root.innerHTML = `<div class="login-wrap"><div class="card pad"><span class="spin"></span>${esc(msg || 'Carregando...')}</div></div>`; }
 
   function renderLogin(msg) {
+    const x = leSessao();
     root.innerHTML = `<div class="login-wrap"><div class="login">
       <div class="brand"><div><img src="livremente-logo.png" alt=""><h1>Espaço LivreMente</h1><p>Agenda, pacientes e evoluções da clínica em um só lugar.</p></div>
         <div class="tag">Acesso restrito à equipe. Cada pessoa entra com a própria conta Google.</div></div>
       <div class="form"><h2>Entrar</h2><p>Escolha como você trabalha na clínica.</p>
         ${msg ? `<div class="note bad">${esc(msg)}</div>` : ''}
+        ${x ? `<div class="stack" style="margin-bottom:10px"><button class="btn primary" data-act="login-continua">${ic('agenda')}<span class="t">Continuar<small>${esc(x.email)}</small></span></button></div>` : ''}
         <div class="stack">
-          <button class="btn primary" data-act="login-staff">${ic('agenda')}<span class="t">Equipe da clínica<small>Administração, gerência e recepção</small></span></button>
+          <button class="btn ${x ? '' : 'primary'}" data-act="login-staff">${ic('agenda')}<span class="t">Equipe da clínica<small>Administração, gerência e recepção</small></span></button>
           <button class="btn" data-act="login-ther">${ic('evolucoes')}<span class="t">Sou terapeuta<small>Minha agenda e evoluções</small></span></button>
         </div>
         <p class="fine" style="margin:18px 0 0">Use a conta Google que o administrador cadastrou.</p><div class="ver-login">${verTxt()}</div></div>
@@ -198,13 +242,17 @@
     }
     refreshBadge();
     if (S.evoLink && (m === 'terapeuta' || (S.role.person && S.role.person.atende))) { S.evoTab = 'evo'; go('evolucoes'); }
-    else go(m === 'staff' ? 'agenda' : 'minha');
+    else go((history.state && history.state.lmView) || (m === 'staff' ? 'agenda' : 'minha'));
     if (LM.isOwner(cfg, S.user.email)) LM.syncAccess(S.G, cfg, S.user.email).then(r => { if (S.view === 'equipe') viewEquipe(); }).catch(() => {});
   }
-  function go(view) {
+  function go(view, volta) {
     const ok = navItems().map(x => x[0]).concat(['setup']);
     if (S.role && S.role.mode !== 'setup' && !ok.includes(view)) view = (navItems()[0] || ['agenda'])[0];
     S.view = view;
+    if (!volta) {
+      const at = history.state && history.state.lmView;
+      try { if (!at) history.replaceState({ lmView: view }, ''); else if (at !== view) history.pushState({ lmView: view }, ''); } catch (e) { /* segue */ }
+    }
     shell('<div class="loading"><span class="spin"></span>Carregando...</div>');
     const run = { agenda: viewAgenda, pacientes: viewPacientes, equipe: viewEquipe, minha: viewMinha, salas: viewSalas, setup: viewSetup, evolucoes: viewEvolucoes, confirmacoes: viewConfirmacoes, financeiro: viewFinanceiro }[view];
     Promise.resolve(run()).catch(fail);
@@ -244,6 +292,22 @@
     const f = o.querySelector('input:not([type=hidden]):not([readonly]),select,textarea');
     if (f && window.innerWidth > 900) f.focus();
   }
+  /* tem coisa digitada e não salva na janela aberta? */
+  const digitou = () => { const o = document.getElementById('ov'); return !!(o && o.dataset.sujo && o.querySelector('form[data-submit]')); };
+  document.addEventListener('input', e => { const o = e.target.closest && e.target.closest('#ov'); if (o) o.dataset.sujo = '1'; });
+  window.addEventListener('beforeunload', e => { if (digitou()) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('pagehide', guardaSessao);
+  /* Botão voltar do navegador: fecha a janela aberta ou volta pra tela anterior, sem sair do sistema. */
+  window.addEventListener('popstate', e => {
+    if (!S.role) return;
+    const v = e.state && e.state.lmView;
+    if (document.getElementById('ov')) {
+      if (!digitou() || confirm('Fechar sem salvar o que você digitou?')) closeModal();
+      if (v !== S.view) history.pushState({ lmView: S.view }, '');
+      return;
+    }
+    if (v && v !== S.view) go(v, true);
+  });
   function closeModal() { const o = document.getElementById('ov'); if (o) o.remove(); }
 
   /* ---------- configuração inicial ---------- */
@@ -1935,6 +1999,7 @@
     'login-staff': () => login('staff'),
     'login-ther': () => login('ther'),
     logout: () => logout(),
+    'login-continua': () => continua(),
     relogin: async () => { await requestToken(''); const b = document.getElementById('expired'); if (b) b.remove(); toast('Pronto, pode continuar.'); },
     nav: el => { closeModal(); go(el.dataset.v); },
     close: () => closeModal(),
@@ -2155,5 +2220,5 @@
     finally { if (btn && document.body.contains(btn)) btn.disabled = false; }
   });
 
-  renderLogin();
+  retoma();
 })();

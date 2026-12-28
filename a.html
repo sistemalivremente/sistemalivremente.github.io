@@ -26,6 +26,7 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
 <script src="robo-id.js?v=1.9.3"></script>
 <script src="anam-form.js?v=1.9.3"></script>
+<script src="ponte.js?v=3.2"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', T = Q.get('c') || Q.get('t') || '';
@@ -77,7 +78,7 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
     });
     return true;
   }
-  fetch(BASE + '?a=anam_info&t=' + encodeURIComponent(T), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+  LM_PEDE(BASE, { a: 'anam_info', t: T }).then(function (d) {
     if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
     document.getElementById('cn').textContent = d.clinica.nome;
     var pn = d.paciente.nome.split(' ')[0];
@@ -98,8 +99,8 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
       var dados = coleta(form), res = document.getElementById('res'), g = document.getElementById('go');
       if (!dados.queixa) { res.innerHTML = '<p class="err">Falta a pergunta 2: conte o que trouxe vocês até a clínica.</p>'; var q = document.getElementById('f_queixa'); q.focus(); q.scrollIntoView({ block: 'center' }); return; }
       g.disabled = true; g.textContent = 'Enviando...'; res.innerHTML = '';
-      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'anam', t: T, dados: dados }) })
-        .then(function (r) { return r.json(); }).then(function (r) {
+      LM_PEDE(BASE, { a: 'anam', t: T, dados: dados }, true)
+        .then(function (r) {
           if (r.ok) { apaga(); msg(r.titulo, r.msg, true); return; }
           if (/já enviada|vencido|trocado|inválido/i.test(r.titulo || '')) { msg(r.titulo, r.msg); return; }
           g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não deu certo. Tente de novo.') + '</p>';

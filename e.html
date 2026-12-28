@@ -25,6 +25,7 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente Terapias</b><span>Evolução da sessão</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
 <script src="robo-id.js?v=2.3"></script>
+<script src="ponte.js?v=3.2"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', C = Q.get('c') || '';
@@ -59,7 +60,7 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
   }
   function presenca(f) { var fal = (f.querySelector('input[name=presenca]:checked') || {}).value === 'faltou'; document.getElementById('sess').className = fal ? 'hid' : ''; }
 
-  fetch(BASE + '?a=evo_info&c=' + encodeURIComponent(C), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+  LM_PEDE(BASE, { a: 'evo_info', c: C }).then(function (d) {
     if (!d.ok) { msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.'); return; }
     var s = d.sessao;
     if (d.feita) { apaga(); msg('Essa evolução já foi registrada', 'Ela foi salva em ' + new Date(d.quando).toLocaleString('pt-BR') + '. Se precisar acrescentar algo, fale com a clínica.', true); return; }
@@ -85,8 +86,8 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
         if (falta) { res.innerHTML = '<p class="err">Falta preencher ' + falta + '.</p>'; return; }
       } else if (!confirm('Confirmar que a criança faltou nesta sessão?')) return;
       g.disabled = true; g.textContent = 'Salvando...'; res.innerHTML = '';
-      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'evo', c: C, dados: dados }) })
-        .then(function (r) { return r.json(); }).then(function (r) {
+      LM_PEDE(BASE, { a: 'evo', c: C, dados: dados }, true)
+        .then(function (r) {
           if (r.ok) {
             apaga();
             msg(r.ja ? 'Essa evolução já estava salva' : 'Evolução salva', 'Salva em ' + new Date(r.quando).toLocaleString('pt-BR') + '. A clínica já consegue ver e imprimir. Pode fechar esta página.', true,

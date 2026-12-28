@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.9';
+var VERSAO = '2.0';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -72,6 +72,7 @@ function doGet(e) {
     if (!c.get('ping')) { c.put('ping', '1', 15); try { processar(q.s || ''); } catch (err) { /* registrado em ERRO */ } }
     return json_({ ok: true });
   }
+  if (q.a === 'ponte') return paginaPonte_();
   if (q.a === 'status') return json_(status_());
   if (q.a === 'aviso') { try { avisoCancelamento_(String(q.ids || '')); } catch (err) { prop_('ERRO', String((err && err.message) || err).slice(0, 300)); } return json_({ ok: true }); }
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
@@ -84,6 +85,24 @@ function doGet(e) {
   if (q.a === 'resp') return json_(responder(q.t, q.r, q.obs));
   if (q.t) return paginaSessao_(q.t, q.r);
   return pagina_('Espaço LivreMente', cartaoMensagem_('Tudo certo por aqui', 'Este endereço recebe as respostas dos e-mails da clínica.'));
+}
+
+/* Ponte: as páginas do site conversam com o robô por aqui quando o endereço de dados do Google falha.
+   Só repassa o que essas páginas já podem pedir pelo endereço público, com as mesmas conferências de código. */
+function ponte(post, texto) {
+  var q; try { q = JSON.parse(String(texto || '{}')) || {}; } catch (err) { q = {}; }
+  var pode = post ? ['anam', 'cad', 'evo'] : ['info', 'resp', 'anam_info', 'cad_info', 'evo_info'];
+  if (pode.indexOf(q.a) < 0) return JSON.stringify({ ok: false, titulo: 'Ação inválida', msg: '' });
+  return (post ? doPost({ postData: { contents: JSON.stringify(q) } }) : doGet({ parameter: q })).getContent();
+}
+function paginaPonte_() {
+  var site = String(CONFIG.SITE || '').replace(/^(https?:\/\/[^\/]+).*$/, '$1');
+  var js = '<script>(function(){var S=' + JSON.stringify(site) + ';if(!S)return;' +
+    'window.addEventListener("message",function(e){var d=e.data;if(e.origin!==S||!d||d.lm!=="ponte"||!d.id)return;' +
+    'function volta(o){o.lm="ponte";o.id=d.id;e.source.postMessage(o,S);}' +
+    'google.script.run.withSuccessHandler(function(r){volta({r:r});}).withFailureHandler(function(){volta({erro:1});}).ponte(!!d.post,d.q);});' +
+    'window.top.postMessage({lm:"ponte",pronta:1},S);})();</script>';
+  return HtmlService.createHtmlOutput(js).setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 function status_() {
