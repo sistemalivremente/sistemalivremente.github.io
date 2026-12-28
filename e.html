@@ -25,7 +25,7 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente Terapias</b><span>Evolução da sessão</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
 <script src="robo-id.js?v=2.3"></script>
-<script src="ponte.js?v=3.2"></script>
+<script src="ponte.js?v=3.3"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', C = Q.get('c') || '';
@@ -98,6 +98,6 @@ textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px
           g.disabled = false; g.textContent = 'Salvar evolução'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não foi salvo. Tente de novo.') + '</p>';
         }).catch(function () { g.disabled = false; g.textContent = 'Salvar evolução'; res.innerHTML = '<p class="err">Não foi salvo: a internet falhou. O que você escreveu continua aqui. Toque em Salvar de novo.</p>'; });
     });
-  }).catch(function () { msg('Não consegui abrir agora', 'Confira a internet e abra o link de novo. Se continuar, fale com a clínica.'); });
+  }).catch(function () { msg('Não consegui abrir agora', 'Confira a internet e abra o link de novo. Se continuar, fale com a clínica.'); LM_TENTAR(); });
 })();
 </script></body></html>

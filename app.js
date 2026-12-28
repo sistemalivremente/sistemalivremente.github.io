@@ -594,8 +594,10 @@
     const box = document.getElementById('fichasbox'); if (!box) return;
     const pend = (await LM.listFichas(S.G, cfg)).filter(f => !f.situacao);
     if (!document.getElementById('fichasbox')) return;
+    const naRec = S.patients.filter(p => { if (p.ativo === 'não') return false; const s = LM.fichaStatus(p); return s.st === 'recepcao' && !s.resolvido; }).map(p => `<a href="#" data-act="cad-abrir" data-id="${esc(p.id)}">${esc(p.nome)}</a>`);
     const nomes = pend.map(f => { const p = S.patients.find(x => x.id === f.paciente_id); return p ? `<a href="#" data-act="cad-abrir" data-id="${esc(p.id)}">${esc(p.nome)}</a>` : ''; }).filter(Boolean);
     box.innerHTML = nomes.length ? `<div class="note info" style="margin:0 0 12px">${nomes.length === 1 ? 'Chegou 1 ficha de cadastro' : 'Chegaram ' + nomes.length + ' fichas de cadastro'} pra conferir: ${nomes.join(', ')}.</div>` : '';
+    if (naRec.length) box.innerHTML += `<div class="note warn" style="margin:0 0 12px">Vai preencher a ficha na recepção: ${naRec.join(', ')}. O aviso some quando você atualizar o cadastro.</div>`;
   }
   async function pacCpfCsv() {
     let senha = '';
@@ -663,8 +665,8 @@
       </fieldset>
       ${p.id && isAdmin() ? `<fieldset class="fs"><legend>Histórico clínico</legend><p class="fine" style="margin:0 0 10px">Paciente mudou de terapeuta ou começou outra terapia? Libere a anamnese e as evoluções anteriores pro novo profissional ler. Ele não consegue alterar nada.</p><button type="button" class="btn small" data-act="hist-open" data-p="${esc(p.id)}">Liberar histórico pra um profissional</button></fieldset>` : ''}
       ${p.id ? '<fieldset class="fs"><legend>Pagamentos</legend><div id="paybox"><span class="fine"><span class="spin"></span></span></div></fieldset>' : ''}
-      ${p.id ? '<fieldset class="fs"><legend>Ficha de cadastro pelo link</legend><div id="cadbox"></div></fieldset>' : ''}
-      ${p.id ? '<fieldset class="fs"><legend>Anamnese pelo link</legend><div id="anambox"></div></fieldset>' : ''}
+      ${p.id ? '<fieldset class="fs"><legend>1. Ficha de cadastro (contato, CPF e endereço)</legend><div id="cadbox"></div></fieldset>' : ''}
+      ${p.id ? '<fieldset class="fs"><legend>2. Anamnese (história da criança)</legend><div id="anambox"></div></fieldset>' : ''}
       <div class="field"><label>Observações de cadastro</label><textarea name="observacoes" placeholder="Ex.: prefere horário da manhã. Não escreva informação clínica aqui.">${esc(p.observacoes || '')}</textarea></div>
       <div id="pacerr"></div>`,
       `${p.id && isAdmin() ? `<button type="button" class="btn danger" data-act="del-pac" data-id="${esc(p.id)}">Excluir cadastro</button>` : ''}<span class="sp"></span><button type="button" class="btn" data-act="close">Voltar</button><button class="btn primary" type="submit">Salvar</button>`, { form: 'pac', wide: true });
@@ -1232,7 +1234,7 @@
     const s = LM.anamStatus(p), dt = iso => when2(iso);
     const temMail = p.aceita_email === 'sim' && p.email1;
     let st;
-    if (s.st === 'nenhum') st = `<p class="fine" style="margin:0 0 10px">O responsável recebe um link pra preencher a anamnese pelo celular antes da primeira sessão. ${temMail ? 'Vai por e-mail para ' + esc(p.email1) + ' e você também pode mandar pelo WhatsApp.' : 'Sem e-mail com aceite: você manda o link pelo WhatsApp.'}</p>`;
+    if (s.st === 'nenhum') st = `<p class="fine" style="margin:0 0 10px">O responsável recebe um link pra preencher a anamnese pelo celular antes da primeira sessão. ${temMail ? 'A anamnese vai por e-mail para ' + esc(p.email1) + ' e você também pode mandar pelo WhatsApp.' : 'Sem e-mail com aceite: você manda o link pelo WhatsApp.'}</p>`;
     else if (s.st === 'gerando') st = `<div class="note info" style="margin:0 0 10px"><span class="spin"></span> Pedido feito em ${dt(s.em)}. Gerando o link, leva alguns segundos.</div>`;
     else if (s.st === 'enviado') st = `<div class="note info" style="margin:0 0 10px">Link gerado em ${dt(s.em)}. ${s.email ? 'E-mail enviado.' : 'Sem e-mail: mande o link pelo WhatsApp.'} Aguardando o responsável preencher (o link vale 15 dias).</div>`;
     else if (s.st === 'vencido') st = `<div class="note warn" style="margin:0 0 10px">O link de ${dt(s.em)} venceu sem resposta. Mande de novo.</div>`;
@@ -1244,7 +1246,7 @@
       const wa = LM.waLink(p.telefone, `Olá${p.responsavel ? ', ' + p.responsavel.split(' ')[0] : ''}! Aqui é do Espaço LivreMente. Pra gente conhecer melhor ${p.nome.split(' ')[0]} antes do atendimento, você pode preencher a ficha de anamnese por este link? Leva uns 15 minutos e dá pra fazer pelo celular: ${s.link}`);
       if (wa) b.push(`<a class="btn small" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>`);
     }
-    b.push(`<button type="button" class="btn small" data-act="anam-req" data-id="${esc(p.id)}">${s.st === 'nenhum' ? 'Enviar anamnese' : 'Enviar de novo'}</button>`);
+    if (s.st !== 'gerando') b.push(`<button type="button" class="btn small ${s.st === 'respondida' ? 'ghost' : ''}" data-act="anam-req" data-id="${esc(p.id)}">${s.st === 'nenhum' ? 'Enviar anamnese' : s.st === 'respondida' ? 'Pedir outra anamnese' : 'Enviar de novo'}</button>`);
     if (isAdmin()) b.push(`<button type="button" class="btn small" data-act="anam-lanca" data-id="${esc(p.id)}">Lançar de papel ou arquivo</button>`);
     el.innerHTML = st + `<div class="acts2" style="display:flex;gap:8px;flex-wrap:wrap">${b.join('')}</div>`;
     if (s.st === 'gerando' && !p._poll) { p._poll = 1; setTimeout(() => refreshAnamBox(p.id, 0), 4000); }
@@ -1261,7 +1263,7 @@
     const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
     const c = await loadClinic();
     if (!c.emailUrl) { toast('Antes, configure os e-mails automáticos em Equipe.', true); return; }
-    if (LM.anamStatus(p).st !== 'nenhum' && !confirm('Mandar um link novo? O link anterior deixa de funcionar.')) return;
+    if (LM.anamStatus(p).st !== 'nenhum' && !confirm(LM.anamStatus(p).st === 'respondida' ? 'A anamnese desta família já foi respondida. Pedir outra mesmo assim?' : 'Mandar a anamnese de novo? O link anterior deixa de funcionar.')) return;
     el.disabled = true;
     try { p.anam_pedido = await LM.requestAnamnese(S.G, cfg, p, S.user.email); }
     catch (e) { el.disabled = false; toast(e.message, true); return; }
@@ -1278,28 +1280,61 @@
     try { fichas = await LM.listFichas(S.G, cfg, p.id); } catch (e) { /* aba ainda não existe */ }
     if (!document.getElementById('cadbox')) return;
     const pend = fichas.find(f => !f.situacao), ult = fichas.find(f => f.situacao === 'aplicada');
+    const pronto = !pend && ((s.st === 'recebida' && fichas[0] && fichas[0].situacao === 'aplicada') || (s.st === 'recepcao' && s.resolvido));
+    const nota = (cls, t) => `<div class="note ${cls}" style="margin:0 0 10px">${t}</div>`;
+    const bt = (act, t, extra) => `<button type="button" class="btn small ${extra || ''}" data-act="${act}" data-id="${esc(p.id)}">${t}</button>`;
+    const segue = ult ? ' O cadastro de hoje continua valendo até você conferir a ficha nova.' : '';
+    const imprime = bt('cad-print', 'Imprimir ficha (A5)');
     let st;
-    if (pend) st = `<div class="note warn" style="margin:0 0 10px">A família enviou a ficha em ${when2(pend.recebido_em)}. Confira antes de atualizar o cadastro.</div>`;
-    else if (s.st === 'enviado') st = `<div class="note info" style="margin:0 0 10px">Link gerado em ${when2(s.em)}. Aguardando a família preencher (vale ${LM.FICHA_DIAS} dias).</div>`;
-    else if (s.st === 'vencido') st = `<div class="note warn" style="margin:0 0 10px">O link de ${when2(s.em)} venceu sem resposta. Gere outro se ainda precisar.</div>`;
-    else st = `<p class="fine" style="margin:0 0 10px">A família confere e completa o cadastro pelo celular: dados da criança, responsável, CPF e endereço de quem paga. Nada muda aqui antes de você conferir.${ult ? ' Última ficha aplicada em ' + when2(ult.conferido_em) + '.' : ''}</p>`;
-    if (pend) b.push(`<button type="button" class="btn primary small" data-act="cad-conf" data-id="${esc(p.id)}" data-f="${esc(pend.id)}">Conferir ficha</button>`);
-    if (s.st === 'enviado' && !pend) {
+    if (pend) {
+      st = nota('warn', `<b>Falta você conferir.</b> A família enviou a ficha em ${when2(pend.recebido_em)}. Nada mudou no cadastro ainda.`);
+      b.push(`<button type="button" class="btn primary small" data-act="cad-conf" data-id="${esc(p.id)}" data-f="${esc(pend.id)}">Conferir ficha</button>`);
+    } else if (pronto) {
+      st = nota('ok', s.st === 'recepcao' ? '✓ <b>Concluída.</b> A família preferiu a recepção, e o cadastro já foi atualizado.' : `✓ <b>Concluída.</b> Ficha conferida em ${when2(ult.conferido_em)}. Não precisa fazer mais nada.`);
+      b.push(imprime, bt('cad-pedir', 'Pedir atualização dos dados', 'ghost'));
+    } else if (s.st === 'enviado') {
       const link = cadLink(s.codigo);
-      b.push(`<button type="button" class="btn small" data-act="anam-copy" data-l="${esc(link)}">Copiar link</button>`);
-      const wa = LM.waLink(p.telefone, `Olá${p.responsavel ? ', ' + p.responsavel.split(' ')[0] : ''}! Aqui é do Espaço LivreMente. Segue a ficha de cadastro de ${p.nome.split(' ')[0]} pra você conferir e completar pelo celular. O CPF e o endereço são só pra emitir a nota fiscal. O link vale ${LM.FICHA_DIAS} dias: ${link}`);
-      if (wa) b.push(`<a class="btn small" href="${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>`);
+      st = nota('info', `<b>Aguardando a família.</b> Link criado em ${when2(s.em)}, vale ${LM.FICHA_DIAS} dias. Mande pelo WhatsApp: este link não vai por e-mail.${segue}`);
+      const wa = LM.waLink(p.telefone, `Olá${p.responsavel ? ', ' + p.responsavel.split(' ')[0] : ''}! Aqui é do Espaço LivreMente. Segue a ficha de cadastro de ${p.nome.split(' ')[0]} pra você conferir e completar pelo celular. O CPF e o endereço são só pra emitir a nota fiscal. Se preferir preencher na recepção, é só avisar pelo próprio link. Ele vale ${LM.FICHA_DIAS} dias: ${link}`);
+      if (wa) b.push(`<a class="btn primary small" href="${esc(wa)}" target="_blank" rel="noopener">Mandar no WhatsApp</a>`);
+      b.push(`<button type="button" class="btn small" data-act="anam-copy" data-l="${esc(link)}">Copiar link</button>`, bt('cad-cancela', 'Cancelar link', 'ghost'));
+    } else if (s.st === 'recepcao') {
+      st = nota('warn', `<b>Vai preencher na recepção.</b> A família avisou em ${when2(s.em)}. Imprima a ficha A5 e, depois, lance os dados aqui.`);
+      b.push(imprime);
+    } else if (s.st === 'vencido') {
+      st = nota('warn', `O link de ${when2(s.em)} venceu sem resposta.${segue}`);
+      b.push(bt('cad-pedir', 'Criar outro link', 'primary'), imprime);
+    } else if (s.st === 'recebida' && fichas[0]) {
+      st = nota('info', `A ficha de ${when2(fichas[0].recebido_em)} foi descartada. O cadastro ficou como estava.`);
+      b.push(bt('cad-pedir', 'Criar outro link', 'primary'), imprime);
+    } else {
+      st = '<p class="fine" style="margin:0 0 10px">A família completa os dados pelo celular: responsável, CPF e endereço de quem paga. Depois você confere, e só aí o cadastro muda.</p>';
+      b.push(bt('cad-pedir', 'Criar link da ficha', 'primary'), imprime);
     }
-    if (!pend) b.push(`<button type="button" class="btn small" data-act="cad-pedir" data-id="${esc(p.id)}">${s.st === 'enviado' ? 'Gerar link novo' : 'Gerar link da ficha'}</button>`);
-    b.push(`<button type="button" class="btn small" data-act="cad-print" data-id="${esc(p.id)}">Imprimir ficha (A5)</button>`);
     el.innerHTML = st + `<div style="display:flex;gap:8px;flex-wrap:wrap">${b.join('')}</div>`;
   }
   async function cadPedir(el) {
-    const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
-    if (LM.fichaStatus(p).st === 'enviado' && !confirm('Gerar um link novo? O anterior deixa de funcionar.')) return;
     el.disabled = true;
-    try { await LM.pedirFicha(S.G, cfg, p); } catch (e) { el.disabled = false; return toast(e.message, true); }
-    await paintCadBox(p); toast('Link pronto. Mande pelo WhatsApp.');
+    try {
+      await ensurePatients(true);   // outra pessoa pode ter criado o link, ou a família pode ter acabado de enviar
+      const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
+      const s = LM.fichaStatus(p), fichas = await LM.listFichas(S.G, cfg, p.id);
+      if (s.st === 'enviado' || fichas.some(f => !f.situacao)) { await paintCadBox(p); return toast('Já tem uma ficha em andamento pra este paciente.'); }
+      if (fichas.some(f => f.situacao === 'aplicada') && !confirm('A ficha desta família já está concluída.\n\nPeça de novo só se algum dado mudou, como endereço ou telefone. O link novo já abre com nome, telefone e e-mail preenchidos.\n\nCriar o link?')) { el.disabled = false; return; }
+      await LM.pedirFicha(S.G, cfg, p);
+      await paintCadBox(p); toast('Link criado. Agora mande pelo WhatsApp.');
+    } catch (e) { el.disabled = false; toast(e.message, true); }
+  }
+  async function cadCancela(el) {
+    if (!confirm('Cancelar este link? Se a família abrir, vai ver que ele não vale mais. O cadastro não muda.')) return;
+    el.disabled = true;
+    try {
+      await ensurePatients(true);
+      const p = S.patients.find(x => x.id === el.dataset.id); if (!p) return;
+      if (LM.fichaStatus(p).st !== 'enviado') { await paintCadBox(p); return toast('A família já respondeu este link.'); }
+      await LM.cancelaFicha(S.G, cfg, p);
+      await paintCadBox(p); toast('Link cancelado.');
+    } catch (e) { el.disabled = false; toast(e.message, true); }
   }
   async function cadConferir(el) {
     await ensurePatients(true);
@@ -1318,7 +1353,7 @@
     const btn = form.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Aplicando...';
     try { await LM.aplicaFicha(S.G, cfg, c.p, c.f, S.user.email); }
     catch (e) { btn.disabled = false; btn.textContent = 'Aplicar no cadastro'; document.getElementById('caderr').innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
-    closeModal(); toast('Cadastro atualizado com a ficha.'); await ensurePatients(true);
+    closeModal(); toast('Cadastro atualizado. Ficha concluída.'); await ensurePatients(true);
     if (S.view === 'pacientes') { paintPatients(); paintFichasBox().catch(() => {}); }
   }
   async function cadDescartar() {
@@ -2059,6 +2094,7 @@
     'fin-csv': () => finCsv(),
     'rep-det': el => document.getElementById('repdet' + el.dataset.i).classList.toggle('hidden'),
     'cad-pedir': el => cadPedir(el),
+    'cad-cancela': el => cadCancela(el),
     'cad-conf': el => cadConferir(el).catch(fail),
     'cad-desc': () => cadDescartar(),
     'cad-print': el => cadPrint(el),

@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '2.0';
+var VERSAO = '2.1';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -91,7 +91,7 @@ function doGet(e) {
    Só repassa o que essas páginas já podem pedir pelo endereço público, com as mesmas conferências de código. */
 function ponte(post, texto) {
   var q; try { q = JSON.parse(String(texto || '{}')) || {}; } catch (err) { q = {}; }
-  var pode = post ? ['anam', 'cad', 'evo'] : ['info', 'resp', 'anam_info', 'cad_info', 'evo_info'];
+  var pode = post ? ['anam', 'cad', 'cad_recep', 'evo'] : ['info', 'resp', 'anam_info', 'cad_info', 'evo_info'];
   if (pode.indexOf(q.a) < 0) return JSON.stringify({ ok: false, titulo: 'Ação inválida', msg: '' });
   return (post ? doPost({ postData: { contents: JSON.stringify(q) } }) : doGet({ parameter: q })).getContent();
 }
@@ -124,7 +124,7 @@ function responder(token, acao, recado) {
   var ctx = contexto_();
   var x = { sala: alvo.sala, ev: alvo.ev, p: p };
   var quando = quando_(x);
-  if (p.conf === a.status && !recado) {
+  if (p.conf === a.status && (!recado || p.confObs === recado)) {
     return { ok: true, status: a.status, titulo: 'Já estava registrado', msg: textoFeito_(a.status, quando) };
   }
   Calendar.Events.patch({ extendedProperties: { private: { conf: a.status, confBy: 'e-mail do responsável', confAt: new Date().toISOString(), confObs: recado } } }, alvo.sala.cal, alvo.ev.id);
@@ -204,6 +204,10 @@ function doPost(e) {
   if (corpo.a === 'cad') {
     try { return json_(salvarCad_(corpo.c, corpo.dados || {})); }
     catch (err) { prop_('ERRO', 'Ficha de cadastro: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não foi enviado', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo em instantes.' }); }
+  }
+  if (corpo.a === 'cad_recep') {
+    try { return json_(recepcaoCad_(corpo.c)); }
+    catch (err) { prop_('ERRO', 'Ficha de cadastro: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente de novo em instantes.' }); }
   }
   if (corpo.a === 'anam') {
     try { return json_(salvarAnam_(corpo.t, corpo.dados)); }
@@ -464,17 +468,34 @@ function abrirCad_(c) {
     if (v[i][cc] === c) { var o = {}; cab.forEach(function (k, j) { o[k] = v[i][j]; }); lp = { linha: i + 1, cab: cab, p: o }; break; }
   }
   if (!lp) return { ok: false, titulo: 'Link inválido ou trocado', msg: 'Esse link não vale mais. Use a mensagem mais recente da clínica ou peça um novo.' };
-  var ms = Date.parse(lp.p.cad_pedido || ''), rec = Date.parse(lp.p.cad_recebida || '');
+  var ms = Date.parse(lp.p.cad_pedido || ''), rc = /^recepcao (.+)$/.exec(lp.p.cad_recebida || ''), rec = rc ? NaN : Date.parse(lp.p.cad_recebida || '');
   if (isNaN(ms)) return { ok: false, titulo: 'Link inválido', msg: 'Peça um novo link à clínica.' };
   if (!isNaN(rec) && rec >= ms) return { ok: false, titulo: 'Ficha já enviada', msg: 'Recebemos a ficha. Obrigado! Se precisar mudar alguma coisa, fale com a clínica.', feita: true };
   if (Date.now() - ms > FICHA_DIAS * DIA) return { ok: false, titulo: 'Link vencido', msg: 'Esse link venceu. Peça um novo à clínica.' };
-  return { ok: true, lp: lp, ms: ms };
+  return { ok: true, lp: lp, ms: ms, recepcao: !!rc && Date.parse(rc[1]) >= ms };
+}
+/* A família prefere preencher na recepção: a clínica é avisada e o link continua valendo, se mudar de ideia. */
+function recepcaoCad_(c) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, titulo: 'Sistema ocupado', msg: 'Tente de novo em alguns segundos.' };
+  try {
+    var a = abrirCad_(c);
+    if (!a.ok) return { ok: false, titulo: a.titulo, msg: a.msg, feita: !!a.feita };
+    if (a.recepcao) return { ok: true };
+    gravaPaciente_(a.lp, { cad_recebida: 'recepcao ' + new Date().toISOString() });
+    try {
+      var ctx = contexto_(), aviso = valido_(ctx.clinica.email) ? ctx.clinica.email : Session.getEffectiveUser().getEmail();
+      if (MailApp.getRemainingDailyQuota() > 1) enviar_(ctx, [aviso], 'Prefere preencher na recepção: ' + a.lp.p.nome, moldura_(ctx, 'Ficha de cadastro na recepção',
+        '<p style="margin:0 0 12px">A família de <b>' + esc_(a.lp.p.nome) + '</b> prefere preencher a ficha de cadastro na recepção.</p><p style="margin:0">Deixe a ficha impressa: no cadastro do paciente, botão "Imprimir ficha (A5)".</p>', true));
+    } catch (e) { /* o aviso é extra; já está marcado no cadastro */ }
+    return { ok: true };
+  } finally { lock.releaseLock(); }
 }
 function infoCad_(c) {
   var a = abrirCad_(c);
   if (!a.ok) return { ok: false, titulo: a.titulo, msg: a.msg, feita: !!a.feita };
   var p = a.lp.p, k = clinica_();
-  return { ok: true, paciente: { nome: p.nome, nascimento: p.nascimento || '', responsavel: p.responsavel || '', telefone: p.telefone || '', email1: p.email1 || '', email2: p.email2 || '', aceita: p.aceita_email === 'sim' },
+  return { ok: true, recepcao: a.recepcao, paciente: { nome: p.nome, nascimento: p.nascimento || '', responsavel: p.responsavel || '', telefone: p.telefone || '', email1: p.email1 || '', email2: p.email2 || '', aceita: p.aceita_email === 'sim' },
     vence: new Date(a.ms + FICHA_DIAS * DIA).toISOString(), clinica: { nome: k.nome, telefone: k.telefone || '', instagram: k.instagram || '' } };
 }
 function cpfOk_(s) {
@@ -489,6 +510,7 @@ function validaCad_(d) {
     aceita_email: d.aceita_email === '1' ? '1' : '', fin_mesmo: d.fin_mesmo === '1' ? '1' : '', resp_fin: t('resp_fin'), resp_cpf: t('resp_cpf', 20), resp_cep: t('resp_cep', 10),
     resp_rua: t('resp_rua'), resp_numero: t('resp_numero', 20), resp_compl: t('resp_compl', 60), resp_bairro: t('resp_bairro'), resp_cidade: t('resp_cidade'), resp_uf: t('resp_uf', 2).toUpperCase() };
   if (o.fin_mesmo) o.resp_fin = '';
+  if (o.email2 === o.email1) o.email2 = '';
   var falta = function (m) { return { erro: m }; };
   if (o.nome.length < 3) return falta('Preencha o nome completo da criança.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.nascimento) || o.nascimento > dataLocal_(Date.now()) || o.nascimento < '1990-01-01') return falta('Confira a data de nascimento.');

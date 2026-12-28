@@ -26,7 +26,7 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
 <script src="robo-id.js?v=1.9.3"></script>
 <script src="anam-form.js?v=1.9.3"></script>
-<script src="ponte.js?v=3.2"></script>
+<script src="ponte.js?v=3.3"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', T = Q.get('c') || Q.get('t') || '';
@@ -106,6 +106,6 @@ textarea{min-height:92px;resize:vertical}input:focus,textarea:focus{outline:2px 
           g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não deu certo. Tente de novo.') + '</p>';
         }).catch(function () { g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">Não deu certo agora. Suas respostas continuam aqui. Tente de novo em instantes.</p>'; });
     });
-  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); });
+  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); LM_TENTAR(); });
 })();
 </script></body></html>

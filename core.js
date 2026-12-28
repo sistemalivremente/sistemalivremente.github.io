@@ -697,10 +697,18 @@
     Object.assign(patient, { cad_codigo: codigo, cad_pedido: now });
     return codigo;
   }
+  /* Tira o link do ar. O que já foi conferido continua no cadastro. */
+  async function cancelaFicha(G, cfg, patient) {
+    const cur = toObj(PAC_HEADERS, (await G.getValues(cfg.SHEET_ID, `Pacientes!A${patient._row}:${PAC_COL}${patient._row}`))[0] || []);
+    if (cur.id !== patient.id) throw new Error('O cadastro mudou enquanto você olhava. Feche e abra de novo.');
+    await G.updateValues(cfg.SHEET_ID, `Pacientes!${pacCol('cad_codigo')}${patient._row}:${pacCol('cad_pedido')}${patient._row}`, [['', '']]);
+    Object.assign(patient, { cad_codigo: '', cad_pedido: '' });
+  }
   function fichaStatus(p) {
-    const ped = Date.parse(p.cad_pedido || ''), rec = Date.parse(p.cad_recebida || '');
+    const ped = Date.parse(p.cad_pedido || ''), rc = /^recepcao (.+)$/.exec(p.cad_recebida || ''), rec = rc ? NaN : Date.parse(p.cad_recebida || '');
     if (!isNaN(rec) && (isNaN(ped) || rec >= ped)) return { st: 'recebida', em: p.cad_recebida };
     if (isNaN(ped) || !p.cad_codigo) return { st: 'nenhum' };
+    if (rc && Date.parse(rc[1]) >= ped) return { st: 'recepcao', em: rc[1], codigo: p.cad_codigo, resolvido: Date.parse(p.atualizado_em || '') > Date.parse(rc[1]) };
     if (Date.now() - ped > FICHA_DIAS * DAY) return { st: 'vencido', em: p.cad_pedido };
     return { st: 'enviado', em: p.cad_pedido, codigo: p.cad_codigo };
   }
@@ -726,6 +734,7 @@
       resp_cep: pega('resp_cep'), resp_rua: pega('resp_rua'), resp_numero: pega('resp_numero'), resp_compl: v('resp_compl'), resp_bairro: pega('resp_bairro'), resp_cidade: pega('resp_cidade'), resp_uf: pega('resp_uf'),
       resp_endereco_antigo: p.resp_rua ? '' : (p.resp_endereco || '')
     });
+    if (input.email2.toLowerCase() === String(input.email1).trim().toLowerCase()) input.email2 = '';
     if (input.email2 && !input.email1) { input.email1 = input.email2; input.email2 = ''; }
     return input;
   }
@@ -754,11 +763,10 @@
     const t = v => String(v || '').trim();
     const mail = v => String(v || '').trim().toLowerCase();
     const okMail = v => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v);
-    const email1 = mail(input.email1), email2 = mail(input.email2);
+    const email1 = mail(input.email1), email2 = mail(input.email2) === email1 ? '' : mail(input.email2);   // repetido: fica um só
     if (email1 && !okMail(email1)) throw new Error('O e-mail 1 não parece certo. Confira.');
     if (email2 && !okMail(email2)) throw new Error('O e-mail 2 não parece certo. Confira.');
     if (email2 && !email1) throw new Error('Preencha o e-mail 1 antes do 2.');
-    if (email1 && email1 === email2) throw new Error('Os dois e-mails são iguais.');
     const aceita = (email1 || email2) && (input.aceita_email === true || input.aceita_email === '1' || input.aceita_email === 'sim');
     // e-mail sem o aceite: fica guardado, mas o robô não manda nada (só manda pra quem aceitou)
     const fone = phoneProblem(input.telefone);
@@ -1869,7 +1877,7 @@
     listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     lerAnamTexto, lancaAnamneseResp, requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
-    pedirFicha, fichaStatus, listFichas, fichaInput, fichaDiff, aplicaFicha, marcaFicha, FIC_HEADERS, FICHA_DIAS, atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
+    pedirFicha, cancelaFicha, fichaStatus, listFichas, fichaInput, fichaDiff, aplicaFicha, marcaFicha, FIC_HEADERS, FICHA_DIAS, atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };
   root.LM = api;

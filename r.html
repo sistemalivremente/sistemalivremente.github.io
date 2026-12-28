@@ -21,7 +21,7 @@ textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;p
 </style></head><body>
 <div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b id="cn">Espaço LivreMente Terapias</b><span>Confirmação de sessão</span></div></div></div>
 <main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
-<script src="ponte.js?v=3.2"></script>
+<script src="ponte.js?v=3.3"></script>
 <script>
 (function () {
   var Q = new URLSearchParams(location.search), M = Q.get('m') || '', T = Q.get('t') || '', A = Q.get('r') || 'confirmar';
@@ -71,6 +71,6 @@ textarea{width:100%;min-height:80px;border:1px solid #cdd7e2;border-radius:8px;p
       });
     };
     show(A);
-  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); });
+  }).catch(function () { msg('Não consegui abrir agora', 'Tente de novo em instantes ou fale com a clínica.'); LM_TENTAR(); });
 })();
 </script></body></html>
