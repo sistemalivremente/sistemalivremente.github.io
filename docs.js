@@ -403,7 +403,48 @@
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = doc.file + '.docx';
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
   }
+  /* Ficha de cadastro em meia folha (A5), com o que está no cadastro agora. */
+  function fichaCadastro(p, clinic, ficha) {
+    const logo = new URL('livremente-logo.png', location.href).href;
+    const f = (l, v, w) => `<div class="c" style="flex:${w || 1}"><b>${esc(l)}</b><span>${esc(v || '') || '&nbsp;'}</span></div>`;
+    const mesmo = !p.resp_fin;
+    const quando = ficha && ficha.recebido_em ? br(String(ficha.recebido_em).slice(0, 10)) : '';
+    const body = `<div class="top"><img src="${logo}" alt=""><div style="flex:1"><div class="cn">${esc(clinic.nome || 'Espaço LivreMente Terapias')}</div><div class="sb">Ficha de cadastro</div></div>
+      <div class="dt">${quando ? 'Preenchida em ' + quando + '<br>pelo link da clínica' : 'Impressa em ' + br(LM.today())}</div></div>
+      <h4>Criança ou adolescente</h4><div class="r">${f('Nome completo', p.nome, 2.4)}${f('Nascimento', p.nascimento ? br(p.nascimento) : '', 1)}</div>
+      <h4>Responsável (contato)</h4><div class="r">${f('Nome', p.responsavel, 2)}${f('WhatsApp', p.telefone, 1.2)}</div>
+      <div class="r">${f('E-mail', p.email1, 1.4)}${f('Outro e-mail', p.email2, 1)}</div>
+      <h4>Responsável financeiro (nota fiscal)</h4>
+      <div class="ck"><i class="${mesmo ? 'on' : ''}"></i>O mesmo do contato</div>
+      <div class="r">${f('Nome', mesmo ? p.responsavel : p.resp_fin, 2)}${f('CPF', p.resp_cpf, 1.1)}</div>
+      ${p.resp_rua ? `<div class="r">${f('Rua', p.resp_rua, 2.4)}${f('Nº', p.resp_numero, 0.6)}${f('Compl.', p.resp_compl, 1)}</div>
+      <div class="r">${f('Bairro', p.resp_bairro, 1.3)}${f('Cidade', p.resp_cidade, 1.3)}${f('UF', p.resp_uf, 0.45)}${f('CEP', p.resp_cep, 0.95)}</div>`
+        : `<div class="r">${f('Endereço', p.resp_endereco, 1)}</div>`}
+      <h4>Autorizações</h4>
+      <div class="ck"><i class="${p.aceita_email === 'sim' ? 'on' : ''}"></i>Aceito receber por e-mail confirmações e lembretes das sessões.</div>
+      <div class="ck"><i class="${ficha ? 'on' : ''}"></i>Li como a clínica usa e protege estes dados (LGPD) e confirmo que são verdadeiros.</div>
+      <div class="ft">${ficha ? `Conferida por: ${esc(ficha.conferido_por || '')}` : 'Assinatura do responsável: ______________________________'}<span>${esc([clinic.cnpj ? 'CNPJ ' + clinic.cnpj : '', clinic.telefone].filter(Boolean).join(' · '))}</span></div>`;
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Ficha_cadastro_${slug(p.nome)}</title><style>
+      @page{size:A5;margin:9mm}*{box-sizing:border-box}html{background:#e9edf2}body{margin:0;font:9pt/1.35 'Segoe UI',Arial,sans-serif;color:#1d2735}
+      .sheet{background:#fff;width:148mm;min-height:210mm;margin:16px auto;padding:9mm;box-shadow:0 4px 24px rgba(0,0,0,.12)}
+      .top{display:flex;gap:8pt;align-items:flex-end;border-bottom:1.2pt solid #14305a;padding-bottom:5pt}.top img{width:30pt;height:30pt}
+      .cn{font:bold 12pt Georgia,serif;color:#14305a}.sb{color:#5d6a7b}.dt{text-align:right;color:#5d6a7b;font-size:8pt}
+      h4{font-size:8.5pt;color:#14305a;margin:9pt 0 3pt;border-bottom:.6pt solid #c9d3df;padding-bottom:1.5pt;text-transform:uppercase;letter-spacing:.4pt}
+      .r{display:flex;gap:7pt;margin-bottom:3pt}.c b{display:block;font-weight:normal;color:#5d6a7b;font-size:7.5pt}.c span{display:block;border-bottom:.6pt solid #8a96a6;min-height:12pt}
+      .ck{display:flex;gap:6pt;align-items:flex-start;margin:2.5pt 0;color:#3d4a5c}.ck i{width:8pt;height:8pt;border:.7pt solid #3d4a5c;flex:none;margin-top:1.5pt}.ck i.on{background:#3d4a5c}
+      .ft{display:flex;justify-content:space-between;margin-top:14pt;color:#5d6a7b;font-size:8pt}
+      .bar{position:sticky;top:0;background:#14305a;color:#fff;padding:10px 16px;font:14px 'Segoe UI',Arial,sans-serif;display:flex;gap:10px;align-items:center}
+      .bar button{border:0;border-radius:8px;padding:9px 16px;font-weight:600;cursor:pointer;background:#fff;color:#14305a}
+      @media print{html{background:#fff}.bar{display:none}.sheet{box-shadow:none;margin:0;padding:0;width:auto;min-height:0}}
+      </style></head><body><div class="bar"><span style="flex:1">Ficha em A5. Na impressora, escolha o papel A5 (ou A4 com "Ajustar").</span><button onclick="window.print()">Imprimir</button></div>
+      <div class="sheet">${body}</div><script>window.addEventListener("load",function(){setTimeout(function(){window.print()},400)});<\/script></body></html>`;
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    const w = window.open(url, '_blank');
+    if (!w) { URL.revokeObjectURL(url); throw new Error('O navegador bloqueou a janela da ficha. Libere pop-ups para este site e tente de novo.'); }
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+    return html;
+  }
   function output(doc, fmt) { return fmt === 'word' ? downloadWord(doc) : openPrint(doc); }
 
-  window.LMDocs = { ANAM, DIA, AREAS, areaFor, evolutionDoc, reportDoc, anamneseDoc, output, page, age };
+  window.LMDocs = { ANAM, DIA, AREAS, areaFor, evolutionDoc, reportDoc, anamneseDoc, fichaCadastro, output, page, age };
 })();

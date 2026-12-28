@@ -4,7 +4,7 @@
    de 1 dia antes e recebe as respostas (confirmar, reagendar, cancelar).
    Não edite à mão: gere de novo no sistema (Equipe > E-mails automáticos).
    ========================================================================== */
-var VERSAO = '1.8';
+var VERSAO = '1.9';
 var FUSO = 'America/Sao_Paulo';
 var DIA = 86400000;
 var DIAS = ['', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'];
@@ -77,6 +77,7 @@ function doGet(e) {
   if (q.a === 'exemplo') return pagina_('Exemplo', cartaoMensagem_('Isso é um exemplo', 'Os botões dos e-mails de verdade abrem a página da sessão do paciente.'));
   if (q.a === 'info') return json_(infoSessao_(q.t));
   if (q.a === 'anam_info') return json_(infoAnam_(q.t));
+  if (q.a === 'cad_info') { try { return json_(infoCad_(q.c)); } catch (err) { prop_('ERRO', 'Ficha de cadastro: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente abrir o link de novo em instantes.' }); } }
   if (q.a === 'contador') { return json_({ ok: false, msg: 'Atualize o sistema (versão 2.6 ou mais nova) pra enviar ao contador.' }); }
   if (false) { try { return json_(contador_(q.m)); } catch (err) { prop_('ERRO', 'Envio ao contador: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, msg: 'Não consegui enviar: ' + ((err && err.message) || err) }); } }
   if (q.a === 'evo_info') { try { return json_(infoEvo_(q.c)); } catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não deu certo', msg: 'Tente abrir o link de novo em instantes.' }); } }
@@ -180,6 +181,10 @@ function doPost(e) {
   if (corpo.a === 'evo') {
     try { return json_(salvarEvo_(corpo.c, corpo.dados || {})); }
     catch (err) { prop_('ERRO', 'Evolução por link: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não foi salvo', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo em instantes.' }); }
+  }
+  if (corpo.a === 'cad') {
+    try { return json_(salvarCad_(corpo.c, corpo.dados || {})); }
+    catch (err) { prop_('ERRO', 'Ficha de cadastro: ' + String((err && err.message) || err).slice(0, 250)); return json_({ ok: false, titulo: 'Não foi enviado', msg: 'Nada foi perdido: suas respostas continuam aqui. Toque em Enviar de novo em instantes.' }); }
   }
   if (corpo.a === 'anam') {
     try { return json_(salvarAnam_(corpo.t, corpo.dados)); }
@@ -425,6 +430,87 @@ function emailAnam_(ctx, p, link) {
   h += '<p style="margin:0 0 16px"><a href="' + esc_(link) + '" style="display:inline-block;background:' + COR.verde + ';color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:13px 20px;border-radius:8px">Preencher a ficha</a></p>';
   h += '<p style="margin:0;color:' + COR.cinza + ';font-size:13px">O link vale por ' + ANAM_DIAS + ' dias e só pode ser enviado uma vez. Qualquer dúvida, é só responder este e-mail.</p>';
   return moldura_(ctx, 'Ficha de anamnese', h);
+}
+
+/* ---------- Ficha de cadastro pelo link ----------
+   A equipe grava um código aleatório (16 letras) no cadastro. O link vale 15 dias e serve uma vez.
+   As respostas vão pra aba Fichas e só entram no cadastro quando alguém da equipe confere e aplica. */
+var FICHA_DIAS = 15;
+var FIC_CAB = ['id', 'paciente_id', 'paciente_nome', 'pedido_em', 'recebido_em', 'dados', 'situacao', 'conferido_por', 'conferido_em'];
+function abrirCad_(c) {
+  c = String(c || '');
+  if (!/^[A-Za-z0-9]{16}$/.test(c)) return { ok: false, titulo: 'Link inválido', msg: 'Confira se o link chegou inteiro ou peça um novo à clínica.' };
+  var v = pacientesAba_().getDataRange().getDisplayValues(), cab = v[0] || [], cc = cab.indexOf('cad_codigo'), lp = null;
+  for (var i = 1; i < v.length && cc >= 0; i++) {
+    if (v[i][cc] === c) { var o = {}; cab.forEach(function (k, j) { o[k] = v[i][j]; }); lp = { linha: i + 1, cab: cab, p: o }; break; }
+  }
+  if (!lp) return { ok: false, titulo: 'Link inválido ou trocado', msg: 'Esse link não vale mais. Use a mensagem mais recente da clínica ou peça um novo.' };
+  var ms = Date.parse(lp.p.cad_pedido || ''), rec = Date.parse(lp.p.cad_recebida || '');
+  if (isNaN(ms)) return { ok: false, titulo: 'Link inválido', msg: 'Peça um novo link à clínica.' };
+  if (!isNaN(rec) && rec >= ms) return { ok: false, titulo: 'Ficha já enviada', msg: 'Recebemos a ficha. Obrigado! Se precisar mudar alguma coisa, fale com a clínica.', feita: true };
+  if (Date.now() - ms > FICHA_DIAS * DIA) return { ok: false, titulo: 'Link vencido', msg: 'Esse link venceu. Peça um novo à clínica.' };
+  return { ok: true, lp: lp, ms: ms };
+}
+function infoCad_(c) {
+  var a = abrirCad_(c);
+  if (!a.ok) return { ok: false, titulo: a.titulo, msg: a.msg, feita: !!a.feita };
+  var p = a.lp.p, k = clinica_();
+  return { ok: true, paciente: { nome: p.nome, nascimento: p.nascimento || '', responsavel: p.responsavel || '', telefone: p.telefone || '', email1: p.email1 || '', email2: p.email2 || '', aceita: p.aceita_email === 'sim' },
+    vence: new Date(a.ms + FICHA_DIAS * DIA).toISOString(), clinica: { nome: k.nome, telefone: k.telefone || '', instagram: k.instagram || '' } };
+}
+function cpfOk_(s) {
+  var d = String(s || '').replace(/\D/g, '');
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  for (var t = 9; t < 11; t++) { var soma = 0; for (var i = 0; i < t; i++) soma += Number(d.charAt(i)) * (t + 1 - i); if ((soma * 10) % 11 % 10 !== Number(d.charAt(t))) return false; }
+  return true;
+}
+function validaCad_(d) {
+  var t = function (k, n) { return String(d[k] == null ? '' : d[k]).replace(/\s+/g, ' ').trim().slice(0, n || 120); };
+  var o = { nome: t('nome'), nascimento: t('nascimento', 10), responsavel: t('responsavel'), telefone: t('telefone', 25), email1: t('email1').toLowerCase(), email2: t('email2').toLowerCase(),
+    aceita_email: d.aceita_email === '1' ? '1' : '', fin_mesmo: d.fin_mesmo === '1' ? '1' : '', resp_fin: t('resp_fin'), resp_cpf: t('resp_cpf', 20), resp_cep: t('resp_cep', 10),
+    resp_rua: t('resp_rua'), resp_numero: t('resp_numero', 20), resp_compl: t('resp_compl', 60), resp_bairro: t('resp_bairro'), resp_cidade: t('resp_cidade'), resp_uf: t('resp_uf', 2).toUpperCase() };
+  if (o.fin_mesmo) o.resp_fin = '';
+  var falta = function (m) { return { erro: m }; };
+  if (o.nome.length < 3) return falta('Preencha o nome completo da criança.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(o.nascimento) || o.nascimento > dataLocal_(Date.now()) || o.nascimento < '1990-01-01') return falta('Confira a data de nascimento.');
+  if (o.responsavel.length < 3) return falta('Preencha o nome do responsável.');
+  var tel = o.telefone.replace(/\D/g, '');
+  if (tel.length < 10 || tel.length > 13) return falta('Confira o WhatsApp, com DDD.');
+  if (o.email1 && !valido_(o.email1)) return falta('Confira o e-mail.');
+  if (o.email2 && !valido_(o.email2)) return falta('Confira o segundo e-mail.');
+  if (o.aceita_email && !o.email1 && !o.email2) return falta('Pra receber por e-mail, preencha um e-mail.');
+  if (!o.fin_mesmo && o.resp_fin.length < 3) return falta('Preencha o nome de quem paga.');
+  if (!cpfOk_(o.resp_cpf)) return falta('O CPF não está certo. Confira os números.');
+  var cep = o.resp_cep.replace(/\D/g, '');
+  if (cep.length !== 8) return falta('O CEP tem 8 números.');
+  o.resp_cep = cep.slice(0, 5) + '-' + cep.slice(5);
+  var dd = o.resp_cpf.replace(/\D/g, ''); o.resp_cpf = dd.slice(0, 3) + '.' + dd.slice(3, 6) + '.' + dd.slice(6, 9) + '-' + dd.slice(9);
+  if (!o.resp_rua || !o.resp_numero || !o.resp_bairro || !o.resp_cidade || !/^[A-Z]{2}$/.test(o.resp_uf)) return falta('Complete o endereço: rua, número, bairro, cidade e UF.');
+  if (d.lgpd !== '1') return falta('Marque que você leu como a clínica usa os dados.');
+  return { ok: true, d: o };
+}
+function salvarCad_(c, dados) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return { ok: false, titulo: 'Sistema ocupado', msg: 'Tente enviar de novo em alguns segundos.' };
+  try {
+    var a = abrirCad_(c);
+    if (!a.ok) return { ok: false, titulo: a.titulo, msg: a.msg, feita: !!a.feita };
+    var v = validaCad_(dados || {});
+    if (!v.ok) return { ok: false, titulo: 'Falta uma informação', msg: v.erro };
+    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID), aba = ss.getSheetByName('Fichas');
+    if (!aba) { aba = ss.insertSheet('Fichas'); aba.getRange(1, 1, 1, FIC_CAB.length).setValues([FIC_CAB]); }
+    var agora = new Date().toISOString(), id = Utilities.getUuid();
+    v.d.lgpd_em = agora;
+    var linha = [id, a.lp.p.id, a.lp.p.nome, a.lp.p.cad_pedido, agora, JSON.stringify(v.d), '', '', ''];
+    aba.getRange(aba.getLastRow() + 1, 1, 1, linha.length).setNumberFormat('@').setValues([linha]);
+    gravaPaciente_(a.lp, { cad_recebida: agora });
+    try {
+      var ctx = contexto_(), aviso = valido_(ctx.clinica.email) ? ctx.clinica.email : Session.getEffectiveUser().getEmail();
+      if (MailApp.getRemainingDailyQuota() > 1) enviar_(ctx, [aviso], 'Ficha de cadastro recebida: ' + a.lp.p.nome, moldura_(ctx, 'Ficha de cadastro recebida',
+        '<p style="margin:0 0 12px">A família de <b>' + esc_(a.lp.p.nome) + '</b> enviou a ficha de cadastro.</p><p style="margin:0">Abra o cadastro no sistema pra conferir e aplicar. Nada muda no cadastro antes disso.</p>', true));
+    } catch (e) { /* o aviso é extra; a ficha já está salva */ }
+    return { ok: true, quando: agora, id: id };
+  } finally { lock.releaseLock(); }
 }
 
 /* ---------------------------------------------------------------- rotina (a cada 10 min) */

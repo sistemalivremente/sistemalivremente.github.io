@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Ficha de cadastro · Espaço LivreMente</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;font:16px/1.55 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#172233}
+.top{background:#14284b;color:#fff;padding:18px 20px}.top .in{max-width:680px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.top img{width:46px;height:46px;border-radius:50%;background:#fff}.top b{font:700 18px Georgia,serif;display:block}.top span{color:#b9c6dc;font-size:13px}
+main{max-width:680px;margin:0 auto;padding:18px 14px 60px}.card{background:#fff;border:1px solid #e1e7ee;border-radius:14px;padding:20px;margin-bottom:14px}
+h2{font:700 17px Georgia,serif;color:#14284b;margin:0 0 12px}
+.ses{display:grid;gap:4px;color:#3d4a5c;font-size:15px}.ses b{color:#14284b;font-size:18px}
+.q{margin:0 0 16px}.q>label,.q>.lb{display:block;font-weight:600;font-size:15px;margin-bottom:6px;color:#14284b}.req{color:#b3261e}
+input[type=text],input[type=tel],input[type=email],input[type=date],textarea{width:100%;border:1px solid #cdd7e2;border-radius:8px;padding:10px 12px;font:inherit;background:#fff}
+textarea{min-height:110px;resize:vertical}input:focus,textarea:focus{outline:2px solid #2453a6;outline-offset:0;border-color:#2453a6}
+.ops{display:flex;flex-wrap:wrap;gap:8px}.ops label{display:flex;align-items:center;gap:8px;border:1px solid #cdd7e2;border-radius:999px;padding:8px 14px;font-size:15px;cursor:pointer;background:#fff}
+.ops input{margin:0;width:18px;height:18px;accent-color:#14284b}.ops label:has(input:checked){background:#e8eef8;border-color:#2453a6}
+.det{margin-top:8px}
+.go{width:100%;border:0;border-radius:10px;padding:15px;font-weight:700;font-size:17px;font-family:inherit;color:#fff;background:#1f7a4d;cursor:pointer}.go:disabled{opacity:.6}
+.done b{display:block;font-size:20px;color:#14284b;margin-bottom:6px}.done.ok b{color:#1f7a4d}.done p{margin:0 0 6px;color:#5f6d80}.err{color:#b3261e;font-weight:600}
+.hint{font-size:13px;color:#5f6d80;margin:4px 0 0}.save{font-size:13px;color:#5f6d80;text-align:center;margin-top:10px}
+.hid{display:none}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.g3{display:grid;grid-template-columns:2fr 1fr;gap:10px}@media(max-width:420px){.g2{grid-template-columns:1fr}}
+.ck{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:0 0 12px;cursor:pointer}.ck input{width:20px;height:20px;margin:2px 0 0;accent-color:#14284b;flex:none}
+.why{background:#eef3fa;border-radius:10px;padding:10px 12px;font-size:14px;color:#3d4a5c;margin:0 0 14px}
+.lgpd{font-size:13px;color:#5f6d80;margin:0 0 12px}
+</style></head><body>
+<div class="top"><div class="in"><img src="livremente-logo.png" alt=""><div><b>Espaço LivreMente Terapias</b><span>Ficha de cadastro</span></div></div></div>
+<main id="m"><div class="card"><div class="done"><b>Carregando...</b><p>Só um instante.</p></div></div></main>
+<script src="robo-id.js?v=3.1"></script>
+<script>
+(function () {
+  var Q = new URLSearchParams(location.search), M = Q.get('m') || window.LM_ROBO || '', C = Q.get('c') || '';
+  var BASE = /^[\w-]+$/.test(M) ? 'https://script.google.com/macros/s/' + M + '/exec' : '';
+  var m = document.getElementById('m'), KEY = 'lm-cad-' + C, VALE = 15 * 86400000;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function msg(t, p, ok) { m.innerHTML = '<div class="card"><div class="done ' + (ok ? 'ok' : '') + '"><b>' + esc(t) + '</b><p>' + esc(p) + '</p></div></div>'; window.scrollTo(0, 0); }
+  if (!BASE || !/^[A-Za-z0-9]{16}$/.test(C)) { msg('Link incompleto', 'Confira se o link chegou inteiro ou peça um novo à clínica.'); return; }
+  function guarda(f) { try { localStorage.setItem(KEY, JSON.stringify({ em: Date.now(), d: coleta(f) })); } catch (e) { /* */ } }
+  function apaga() { try { localStorage.removeItem(KEY); } catch (e) { /* */ } }
+  function rascunho() { var x; try { x = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { x = null; } if (!x || !x.em || Date.now() - x.em > VALE) { apaga(); return null; } return x.d || null; }
+  function coleta(f) { var o = {}; [].forEach.call(f.elements, function (el) { if (!el.name) return; o[el.name] = el.type === 'checkbox' ? (el.checked ? '1' : '') : el.value; }); return o; }
+  function preenche(f, d) { Object.keys(d).forEach(function (k) { var el = f.elements[k]; if (!el || el.length) return; if (el.type === 'checkbox') el.checked = d[k] === '1'; else el.value = d[k] == null ? '' : d[k]; }); }
+  function cpfOk(s) { var d = String(s || '').replace(/\D/g, ''); if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false; for (var t = 9; t < 11; t++) { var soma = 0; for (var i = 0; i < t; i++) soma += +d[i] * (t + 1 - i); if ((soma * 10) % 11 % 10 !== +d[t]) return false; } return true; }
+  function campo(id, lbl, tipo, extra, req) { return '<div class="q"><label for="f_' + id + '">' + lbl + (req ? ' <span class="req">*</span>' : '') + '</label><input type="' + tipo + '" id="f_' + id + '" name="' + id + '" ' + (extra || '') + '></div>'; }
+  fetch(BASE + '?a=cad_info&c=' + encodeURIComponent(C), { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.ok) { if (d.feita) apaga(); msg(d.titulo || 'Link inválido', d.msg || 'Fale com a clínica.', d.feita); return; }
+    var p = d.paciente, k = d.clinica || {};
+    m.innerHTML = '<div class="card"><h2>Olá! Esta é a ficha de cadastro de ' + esc(String(p.nome || 'seu filho(a)').split(' ')[0]) + '.</h2>' +
+      '<p class="hint" style="font-size:15px">Leva uns 3 minutos. Confira o que já está preenchido e complete o resto. O que você digita fica guardado neste celular até enviar.</p><div id="rasc"></div></div>' +
+      '<form id="ff" novalidate>' +
+      '<div class="card"><h2>Criança ou adolescente</h2>' + campo('nome', 'Nome completo', 'text', 'autocomplete="off"', 1) + campo('nascimento', 'Data de nascimento', 'date', '', 1) + '</div>' +
+      '<div class="card"><h2>Responsável</h2>' + campo('responsavel', 'Nome de quem cuida', 'text', 'autocomplete="name"', 1) + campo('telefone', 'WhatsApp com DDD', 'tel', 'inputmode="tel" autocomplete="tel" placeholder="(21) 90000-0000"', 1) +
+        '<div class="g2">' + campo('email1', 'E-mail', 'email', 'autocomplete="email" inputmode="email"') + campo('email2', 'Outro e-mail (opcional)', 'email', 'inputmode="email"') + '</div>' +
+        '<label class="ck"><input type="checkbox" name="aceita_email"> <span>Aceito receber por e-mail a confirmação e o lembrete das sessões.</span></label></div>' +
+      '<div class="card"><h2>Quem paga (nota fiscal)</h2><p class="why">CPF e endereço são usados só pra emitir a nota fiscal dos pagamentos.</p>' +
+        '<label class="ck"><input type="checkbox" name="fin_mesmo" checked> <span>É o mesmo responsável de cima</span></label>' +
+        '<div id="outro" class="hid">' + campo('resp_fin', 'Nome de quem paga', 'text', '', 1) + '</div>' +
+        campo('resp_cpf', 'CPF de quem paga', 'text', 'inputmode="numeric" maxlength="14" placeholder="000.000.000-00"', 1) +
+        '<div class="q"><label for="f_resp_cep">CEP <span class="req">*</span></label><input type="text" id="f_resp_cep" name="resp_cep" inputmode="numeric" maxlength="9" placeholder="00000-000"><p class="hint" id="cepmsg">Digite o CEP que o endereço aparece sozinho.</p></div>' +
+        campo('resp_rua', 'Rua', 'text', '', 1) + '<div class="g2">' + campo('resp_numero', 'Número', 'text', 'placeholder="Ex.: 120 ou s/n"', 1) + campo('resp_compl', 'Complemento', 'text', 'placeholder="Apto, bloco, casa"') + '</div>' +
+        campo('resp_bairro', 'Bairro', 'text', '', 1) + '<div class="g3">' + campo('resp_cidade', 'Cidade', 'text', '', 1) + campo('resp_uf', 'UF', 'text', 'maxlength="2" style="text-transform:uppercase"', 1) + '</div></div>' +
+      '<div class="card"><p class="lgpd">Seus dados ficam só com a equipe do ' + esc(k.nome || 'Espaço LivreMente Terapias') + ', são usados pro atendimento, os avisos das sessões e a nota fiscal, e não são passados a ninguém, a não ser à contabilidade pra emitir a nota (LGPD, Lei 13.709/2018). Você pode pedir pra corrigir ou apagar quando quiser.</p>' +
+        '<label class="ck"><input type="checkbox" name="lgpd"> <span>Li e concordo. As informações são verdadeiras. <span class="req">*</span></span></label>' +
+        '<button type="submit" class="go" id="go">Enviar ficha</button><div id="res"></div><p class="save">Depois de enviar, a clínica confere antes de atualizar o cadastro. Dúvidas: ' + esc(k.telefone || 'fale com a clínica') + '.</p></div></form>';
+    var f = document.getElementById('ff');
+    preenche(f, { nome: p.nome, nascimento: p.nascimento, responsavel: p.responsavel, telefone: p.telefone, email1: p.email1, email2: p.email2, aceita_email: p.aceita ? '1' : '' });
+    var r0 = rascunho(); if (r0) { preenche(f, r0); document.getElementById('rasc').innerHTML = '<p class="hint"><b>Continuamos de onde você parou.</b></p>'; }
+    function outro() { document.getElementById('outro').className = f.fin_mesmo.checked ? 'hid' : ''; }
+    outro();
+    var ultimoCep = '';
+    function buscaCep() {
+      var dg = f.resp_cep.value.replace(/\D/g, ''), cm = document.getElementById('cepmsg');
+      if (dg.length > 5) f.resp_cep.value = dg.slice(0, 5) + '-' + dg.slice(5, 8);
+      if (dg.length !== 8 || dg === ultimoCep) return; ultimoCep = dg; cm.textContent = 'Buscando o CEP...'; cm.style.color = '';
+      fetch('https://viacep.com.br/ws/' + dg + '/json/').then(function (r) { return r.json(); }).then(function (j) {
+        if (j.erro) { cm.textContent = 'CEP não encontrado. Confira ou preencha o endereço.'; cm.style.color = '#b3261e'; return; }
+        f.resp_rua.value = j.logradouro || ''; f.resp_bairro.value = j.bairro || ''; f.resp_cidade.value = j.localidade || ''; f.resp_uf.value = j.uf || '';
+        cm.textContent = j.logradouro ? 'Endereço encontrado. Agora coloque o número.' : 'Esse CEP é da cidade toda: preencha a rua e o bairro.';
+        (j.logradouro ? f.resp_numero : f.resp_rua).focus(); guarda(f);
+      }).catch(function () { cm.textContent = 'Não consegui buscar o CEP. Preencha o endereço.'; });
+    }
+    f.addEventListener('input', function (ev) {
+      if (ev.target.name === 'resp_cep') buscaCep();
+      if (ev.target.name === 'resp_cpf') { var dg = ev.target.value.replace(/\D/g, '').slice(0, 11); ev.target.value = dg.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2'); }
+      guarda(f); document.getElementById('res').innerHTML = '';
+    });
+    f.addEventListener('change', function () { outro(); guarda(f); });
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var d0 = coleta(f), res = document.getElementById('res'), g = document.getElementById('go');
+      var tel = String(d0.telefone || '').replace(/\D/g, '');
+      var falta = String(d0.nome || '').trim().length < 3 ? 'o nome da criança' : !d0.nascimento ? 'a data de nascimento' : String(d0.responsavel || '').trim().length < 3 ? 'o nome do responsável'
+        : (tel.length < 10 ? 'o WhatsApp com DDD' : (!d0.fin_mesmo && String(d0.resp_fin || '').trim().length < 3) ? 'o nome de quem paga' : !cpfOk(d0.resp_cpf) ? 'o CPF certinho'
+        : String(d0.resp_cep).replace(/\D/g, '').length !== 8 ? 'o CEP' : !d0.resp_rua || !d0.resp_numero || !d0.resp_bairro || !d0.resp_cidade || String(d0.resp_uf).trim().length !== 2 ? 'o endereço completo'
+        : (d0.aceita_email && !d0.email1 && !d0.email2) ? 'um e-mail (você marcou que quer receber por e-mail)' : !d0.lgpd ? 'a confirmação no fim da página' : '');
+      if (falta) { res.innerHTML = '<p class="err">Falta preencher ' + esc(falta) + '.</p>'; return; }
+      g.disabled = true; g.textContent = 'Enviando...'; res.innerHTML = '';
+      fetch(BASE, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ a: 'cad', c: C, dados: d0 }) })
+        .then(function (r) { return r.json(); }).then(function (r) {
+          if (r.ok) { apaga(); msg('Ficha enviada', 'Obrigado! A clínica vai conferir e atualizar o cadastro. Pode fechar esta página.', true); return; }
+          if (r.feita || /vencido|inválido|trocado/i.test(r.titulo || '')) { msg(r.titulo, r.msg, r.feita); return; }
+          g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">' + esc(r.msg || 'Não foi enviado. Tente de novo.') + '</p>';
+        }).catch(function () { g.disabled = false; g.textContent = 'Enviar ficha'; res.innerHTML = '<p class="err">Não foi enviado: a internet falhou. O que você preencheu continua aqui. Toque em Enviar de novo.</p>'; });
+    });
+  }).catch(function () { msg('Não consegui abrir agora', 'Confira a internet e abra o link de novo. Se continuar, fale com a clínica.'); });
+})();
+</script></body></html>

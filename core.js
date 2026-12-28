@@ -20,7 +20,7 @@
   const PAC_HEADERS = ['id', 'nome', 'nascimento', 'responsavel', 'telefone', 'convenio', 'observacoes', 'ativo', 'criado_em', 'atualizado_em', 'criado_por',
     'pagamento', 'carteirinha', 'validade_carteirinha', 'pacote_sessoes', 'pacote_inicio', 'email1', 'email2', 'aceita_email',
     'anam_pedido', 'anam_pedido_por', 'anam_link', 'anam_enviado', 'anam_respondida', 'resp_cpf', 'resp_endereco', 'resp_fin',
-    'resp_cep', 'resp_rua', 'resp_numero', 'resp_compl', 'resp_bairro', 'resp_cidade', 'resp_uf'];
+    'resp_cep', 'resp_rua', 'resp_numero', 'resp_compl', 'resp_bairro', 'resp_cidade', 'resp_uf', 'cad_codigo', 'cad_pedido', 'cad_recebida'];
   const ANR_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'nascimento', 'pedido_em', 'respondido_em', 'dados', 'encaminhado'];
   const EQP_HEADERS = ['email', 'nome', 'perfil', 'especialidade', 'atende', 'calendario_id', 'ativo', 'evolucao_id', 'registro', 'telefone', 'repasse'];
   const EVO_HEADERS = ['id', 'tipo', 'referente_a', 'appt_id', 'data_atendimento', 'inicio', 'fim', 'sala', 'paciente_id', 'paciente_nome', 'nascimento',
@@ -676,6 +676,73 @@
     if (r.email) { const e = r.email.trim().toLowerCase(); if (!p.email1) { input.email1 = e; avisos.push('E-mail preenchido. Nada é enviado até marcar o aceite.'); } else if (p.email1 !== e && p.email2 !== e) avisos.push('E-mail mantido (' + p.email1 + ').'); }
     if (!igual && p.responsavel) avisos.push('Vai como responsável financeiro (o responsável de contato continua ' + p.responsavel + ').');
     return { input, conflitos, avisos };
+  }
+
+  /* ---------- Ficha de cadastro pelo link ----------
+     A equipe gera um código aleatório e grava no cadastro. A família abre c.html?c=CÓDIGO, o robô confere o código
+     e guarda as respostas na aba Fichas. Nada entra no cadastro sem alguém da equipe conferir e aplicar. */
+  const FIC_HEADERS = ['id', 'paciente_id', 'paciente_nome', 'pedido_em', 'recebido_em', 'dados', 'situacao', 'conferido_por', 'conferido_em'];
+  const FIC_COL = col(FIC_HEADERS.length), FICHA_DIAS = 15;
+  function codigoFicha() {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', b = new Uint8Array(16);
+    (globalThis.crypto || require('crypto').webcrypto).getRandomValues(b);
+    return Array.from(b, x => abc[x % abc.length]).join('');
+  }
+  async function pedirFicha(G, cfg, patient) {
+    await ensureHeaders(G, cfg, 'Pacientes', PAC_HEADERS);
+    const cur = toObj(PAC_HEADERS, (await G.getValues(cfg.SHEET_ID, `Pacientes!A${patient._row}:${PAC_COL}${patient._row}`))[0] || []);
+    if (cur.id !== patient.id) throw new Error('O cadastro mudou enquanto você olhava. Feche e abra de novo.');
+    const codigo = codigoFicha(), now = new Date(Date.now()).toISOString();
+    await G.updateValues(cfg.SHEET_ID, `Pacientes!${pacCol('cad_codigo')}${patient._row}:${pacCol('cad_pedido')}${patient._row}`, [[codigo, now]]);
+    Object.assign(patient, { cad_codigo: codigo, cad_pedido: now });
+    return codigo;
+  }
+  function fichaStatus(p) {
+    const ped = Date.parse(p.cad_pedido || ''), rec = Date.parse(p.cad_recebida || '');
+    if (!isNaN(rec) && (isNaN(ped) || rec >= ped)) return { st: 'recebida', em: p.cad_recebida };
+    if (isNaN(ped) || !p.cad_codigo) return { st: 'nenhum' };
+    if (Date.now() - ped > FICHA_DIAS * DAY) return { st: 'vencido', em: p.cad_pedido };
+    return { st: 'enviado', em: p.cad_pedido, codigo: p.cad_codigo };
+  }
+  async function listFichas(G, cfg, patientId) {
+    let rows = [];
+    try { rows = await G.getValues(cfg.SHEET_ID, `Fichas!A2:${FIC_COL}`); } catch (e) { if (/unable to parse range|bad range|not found/i.test(String(e && e.message))) return []; throw e; }
+    return rows.map((r, i) => toObj(FIC_HEADERS, r, i + 2)).filter(r => r.id && (!patientId || r.paciente_id === patientId))
+      .map(r => { let d = {}; try { d = JSON.parse(r.dados || '{}'); } catch (e) { /* */ } return Object.assign(r, { d }); })
+      .sort((a, b) => String(b.recebido_em).localeCompare(String(a.recebido_em)));
+  }
+  const FICHA_CAMPOS = [['nome', 'Nome da criança'], ['nascimento', 'Nascimento'], ['responsavel', 'Responsável'], ['telefone', 'WhatsApp'], ['email1', 'E-mail 1'], ['email2', 'E-mail 2'],
+    ['aceita_email', 'Aceita e-mails'], ['resp_fin', 'Responsável financeiro'], ['resp_cpf', 'CPF'], ['resp_cep', 'CEP'], ['resp_rua', 'Rua'], ['resp_numero', 'Número'], ['resp_compl', 'Complemento'],
+    ['resp_bairro', 'Bairro'], ['resp_cidade', 'Cidade'], ['resp_uf', 'UF']];
+  /* O que a ficha muda no cadastro. Campo em branco na ficha não apaga o que já existe (menos complemento e e-mail 2, que a família pode tirar). */
+  function fichaInput(p, d) {
+    const v = k => String(d[k] == null ? '' : d[k]).trim();
+    const pega = k => v(k) || p[k] || '';
+    const mesmo = v('fin_mesmo') === '1';
+    const input = Object.assign({}, p, {
+      _row: p._row, _version: p.atualizado_em, ativo: p.ativo !== 'não',
+      nome: pega('nome'), nascimento: pega('nascimento'), responsavel: pega('responsavel'), telefone: pega('telefone'), email1: pega('email1'), email2: v('email2'),
+      aceita_email: v('aceita_email') === '1' ? 'sim' : '', fin_mesmo: mesmo ? '1' : '', resp_fin: mesmo ? '' : pega('resp_fin'), resp_cpf: pega('resp_cpf'),
+      resp_cep: pega('resp_cep'), resp_rua: pega('resp_rua'), resp_numero: pega('resp_numero'), resp_compl: v('resp_compl'), resp_bairro: pega('resp_bairro'), resp_cidade: pega('resp_cidade'), resp_uf: pega('resp_uf'),
+      resp_endereco_antigo: p.resp_rua ? '' : (p.resp_endereco || '')
+    });
+    if (input.email2 && !input.email1) { input.email1 = input.email2; input.email2 = ''; }
+    return input;
+  }
+  function fichaDiff(p, d) {
+    const n = fichaInput(p, d), fmt = (k, x) => k === 'aceita_email' ? (x === 'sim' ? 'Sim' : 'Não') : k === 'nascimento' ? String(x || '').split('-').reverse().join('/') : String(x || '');
+    const norm = (k, x) => k === 'resp_cpf' || k === 'telefone' || k === 'resp_cep' ? String(x || '').replace(/\D/g, '') : String(x || '').trim().toLowerCase();
+    return FICHA_CAMPOS.map(([k, l]) => ({ k, l, antes: fmt(k, p[k]), depois: fmt(k, n[k]), muda: norm(k, p[k]) !== norm(k, n[k]) }));
+  }
+  async function aplicaFicha(G, cfg, p, ficha, who) {
+    const rec = await savePatient(G, cfg, fichaInput(p, ficha.d), who);
+    await marcaFicha(G, cfg, ficha, 'aplicada', who);
+    return rec;
+  }
+  async function marcaFicha(G, cfg, ficha, situacao, who) {
+    const a = FIC_HEADERS.indexOf('situacao') + 1;
+    await G.updateValues(cfg.SHEET_ID, `Fichas!${col(a)}${ficha._row}:${col(a + 2)}${ficha._row}`, [[situacao, who, new Date(Date.now()).toISOString()]]);
+    ficha.situacao = situacao;
   }
 
   async function savePatient(G, cfg, input, who) {
@@ -1802,7 +1869,7 @@
     listPatients, savePatient, patientHistory, deletePatient, STATUS, evoLink, cpfOk, fmtCpf, getFinConf, setFinConf, contadorReport, contadorCsv, contadorRows, servNome, podeServico, servicosPara, setServico, coverage, patientSessions, sessionPayment, setFalta, markEvo, protectEquipe, listUpcoming, setConfirmation, waLink, waNumber, phoneProblem, CONF, packageUsage, listDay, bookSeries, cancelAppointment, therapistAgenda, roomAvailability,
     listEvolutions, saveEvolution, pendingEvolutions, getClinicInfo, saveClinicInfo, saveAnamnese, anamneseData, professionalPatients, CLINIC_DEFAULT,
     lerAnamTexto, lancaAnamneseResp, requestAnamnese, anamStatus, listAnamResponses, forwardAnamnese, ensureAnamSheet, ANR_HEADERS,
-    atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
+    pedirFicha, fichaStatus, listFichas, fichaInput, fichaDiff, aplicaFicha, marcaFicha, FIC_HEADERS, FICHA_DIAS, atualizaAgendaPaciente, endereco, buscaCep, lerCsvResp, achaPaciente, mesclaResponsavel, REC_HEADERS, AREA_NOMES, FORMAS, TIPOS_REC, areaOf, money, canFin, canRec, finIds, ensureFinance, getPrices, savePrices, priceFor, listReceipts, addReceipt, cancelReceipt, setReceiptNF, markPaid, receiptsAfterCancel, changeTherapists, forwardHistory, patientHistory2, historyData,
     sessionsBetween, sessionStatus, monthRange, getFinConfig, saveFinConfig, listPaid, payRepasse, monthReport
   };
   root.LM = api;
